@@ -43,8 +43,8 @@ Paths are grouped by audience so URL-level security rules stay simple (see archi
 |---|---|---|
 | `/api/v1/public/...` | Anyone, including visitors | none |
 | `/api/v1/auth/...` | Registration, login, refresh, logout, verify, reset | none / refresh cookie |
-| `/api/v1/me`, `/api/v1/vehicles`, `/api/v1/bookings`, `/api/v1/reviews`, `/api/v1/issues`, `/api/v1/notifications` | Signed-in user acting as Driver / account owner | Bearer |
-| `/api/v1/host/...` | Signed-in Host managing own listings, bookings, earnings | Bearer + `ROLE_HOST` (onboarding endpoints: Bearer only) |
+| `/api/v1/me`, `/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`, `/api/v1/vehicles`, `/api/v1/bookings`, `/api/v1/reviews`, `/api/v1/issues`, `/api/v1/notifications` | Signed-in user acting as Driver / account owner | Bearer |
+| `/api/v1/host/...` | Signed-in Host managing own listings, bookings, earnings | Bearer + `ROLE_HOST` (enabling host capability is `POST /api/v1/users/me/host-capability`: Bearer only) |
 | `/api/v1/admin/...` | Admins | Bearer + `ROLE_ADMIN` |
 | `/api/v1/webhooks/{provider}` | Payment provider | Signature verification |
 | `/api/v1/health` | Load balancer / deploy script | none |
@@ -66,7 +66,10 @@ Illustrative only – the full list is produced per module during implementation
 |---|---|---|
 | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all` | Account and session | FR-AUTH-01..05 |
 | `POST /auth/verify-email`, `POST /auth/verify-email/resend`, `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` | Tokens | FR-AUTH-02, 06 |
-| `GET /me`, `PATCH /me`, `POST /me/password` | Profile | FR-PROF, FR-AUTH-07 |
+| `GET /users/me`, `GET /users/me/roles`, `POST /users/me/password`, `GET /users` (admin), `GET /users/{id}` (owner or admin) | Account | FR-AUTH-07, FR-ADM-02 |
+| `GET/PUT /profile`, `PUT /profile/phone`, `PUT/DELETE /profile/photo` | Profile (implemented, Prompt 8) | FR-PROF-01 |
+| `GET/POST /addresses`, `GET/PUT/DELETE /addresses/{id}` | Addresses (implemented, Prompt 8) | FR-PROF-01 |
+| `GET/POST /users/me/host-capability` | Host capability on a driver account (implemented, Prompt 8) | FR-HOST-01/03 |
 | `GET/POST /vehicles`, `PATCH/DELETE /vehicles/{id}` | Vehicles | FR-VEH |
 | `GET /public/chargers?lat=&lng=&radiusKm=&...` | Search | FR-SRCH |
 | `GET /public/chargers/{id}`, `GET /public/chargers/{id}/slots?date=`, `GET /public/chargers/{id}/reviews` | Details | FR-DET |
@@ -74,7 +77,7 @@ Illustrative only – the full list is produced per module during implementation
 | `POST /bookings/quote`, `POST /bookings`, `GET /bookings`, `GET /bookings/{ref}` | Booking | FR-BOOK |
 | `POST /bookings/{ref}/payment`, `POST /bookings/{ref}/payment/verify` | Payment | FR-PAY |
 | `GET /bookings/{ref}/cancellation-preview`, `POST /bookings/{ref}/cancel` | Cancellation | FR-CANC |
-| `POST /host/onboarding`, `GET/PATCH /host/profile` | Host onboarding | FR-HOST |
+| `GET/PATCH /host/profile`, payout details | Host onboarding (payouts) | FR-HOST-02/04 |
 | `GET/POST /host/chargers`, `PATCH /host/chargers/{id}`, `POST /host/chargers/{id}/submit` | Listings | FR-CHG |
 | `GET /admin/chargers?status=PENDING_APPROVAL`, `POST /admin/chargers/{id}/approve` / `reject` / `suspend` | Approval | FR-APPR |
 | `POST /webhooks/razorpay` | Provider events | FR-PAY-03/04 |

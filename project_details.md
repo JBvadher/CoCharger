@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) and **authentication and authorization (Prompt 7, backend only)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. The only business modules implemented are `auth` and the account part of `user`; the frontend has no login pages yet. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address` and the host-capability part of `host`; the frontend has no login or profile pages yet. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -58,18 +58,23 @@ CoCharger/
 │       │   │                                           #   BCrypt), CurrentUser, SecurityErrorHandlers,
 │       │   │                                           #   AccessTokenAuthenticator, ApiAuthenticationException
 │       │   ├── user/                                   # User, Role, UserRole, UserProfile entities,
-│       │   │                                           #   UserAccountService (accounts, roles, status)
+│       │   │                                           #   UserAccountService (accounts, roles, status),
+│       │   │                                           #   ProfileService, UserDirectoryService,
+│       │   │                                           #   UserController (/users), ProfileController (/profile)
+│       │   ├── address/                                # Address entity, AddressService, AddressController
+│       │   ├── host/                                   # HostProfile (capability fields only),
+│       │   │                                           #   HostCapabilityService + controller
 │       │   └── auth/                                   # controllers, DTOs, AuthService, AuthSessionService,
 │       │                                               #   EmailVerification/PasswordReset/AccountStatus
 │       │                                               #   services, JWT config, refresh cookie, Origin check,
 │       │                                               #   rate limiter, admin bootstrap, token cleanup job
 │       ├── main/resources/
 │       │   ├── application.yml, application-dev.yml, application-test.yml, application-prod.yml
-│       │   ├── db/migration/                           # Flyway V1–V12: schema, reference data, integrity fixes, auth tables
+│       │   ├── db/migration/                           # Flyway V1–V13: schema, reference data, integrity fixes, auth tables, profile city
 │       │   └── db/dev-seed/                            # R__dev_seed_data.sql (dev profile only)
 │       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
 │                                                       #   (EvShareApplicationIT, ProdProfileIT, auth/AuthFlowIT,
-│                                                       #    database/SchemaMigrationIT, DevSeedDataIT)
+│                                                       #    user/UserProfileIT, database/SchemaMigrationIT, DevSeedDataIT)
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
 │   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
@@ -115,7 +120,7 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 
 ## 4. Database schema (implemented)
 
-The MySQL schema is implemented as Flyway migrations `V1`–`V12` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). JPA entities exist only for the auth tables and the account tables `users`, `roles`, `user_roles`, `user_profiles` (name only); each module maps its tables when it is implemented (Hibernate `validate`).
+The MySQL schema is implemented as Flyway migrations `V1`–`V13` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). JPA entities exist only for the auth tables, the account tables `users`, `roles`, `user_roles`, `user_profiles`, the `addresses` table and the capability columns of `host_profiles` (no payout columns); each module maps its tables when it is implemented (Hibernate `validate`).
 
 | Group (migration) | Tables |
 |---|---|
@@ -130,6 +135,7 @@ The MySQL schema is implemented as Flyway migrations `V1`–`V12` in `backend/sr
 | Admin (V9) | `admin_audit_logs` (append-only) |
 | Seed (V10) | roles, 8 connector types, 10 amenities, global 12% commission rule, platform settings |
 | Authentication (V12) | `auth_sessions` (one per login, revocation reason), `refresh_tokens` (SHA-256 hashes, rotation `used_at`), `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` |
+| Profile city (V13) | `user_profiles.city` `VARCHAR(100) NULL` (FR-PROF-01); additive, no data change |
 | Integrity (V11) | composite FKs: booking vehicle owned by the driver, payments/refunds/earnings in the booking currency, payment earnings tied to the payment's booking; booking length 30 min–24 h; hold expiry after creation |
 | Dev seed (`db/dev-seed`, dev profile only) | 1 admin, 2 drivers, 2 hosts (temporary passwords in docs/database-design.md §13 and database/README.md), 4 vehicles, 4 chargers (2 approved + published, 1 pending, 1 draft) with connectors, amenities, prices and 26 availability rules |
 
@@ -155,10 +161,26 @@ Deferred to their own phases: `payment_webhook_events` (payments), `issues`, `re
 | `POST /api/v1/auth/verify-email/resend` | public | `202` | Body `{email}`; same response for unknown emails |
 | `POST /api/v1/auth/password-reset/request` | public | `202` | Body `{email}`; same response for unknown emails |
 | `POST /api/v1/auth/password-reset/confirm` | public | `204` | Body `{token, newPassword}`; ends all sessions, clears login lock |
-| `GET /api/v1/me` | bearer | `200` account `{id, email, status, emailVerified, roles}` | Account only; profile fields come with the profile module |
-| `POST /api/v1/me/password` | bearer | `200 {accessToken, …}` | Body `{currentPassword, newPassword}`; other sessions logged out |
-| `POST /api/v1/admin/users/{userId}/deactivate` | `ROLE_ADMIN` | `200` account (`SUSPENDED`) | Body `{reason}`; revokes all sessions; audited `USER_SUSPENDED`; not on own account (`422`), not the last active admin (`409`) |
-| `POST /api/v1/admin/users/{userId}/activate` | `ROLE_ADMIN` | `200` account | Body `{reason}`; back to `ACTIVE` (or `PENDING_VERIFICATION` if never verified); audited `USER_REACTIVATED` |
+| `GET /api/v1/me` | bearer | `200` account `{id, email, status, emailVerified, roles}` | Lightweight account check used by the auth flow; full account at `GET /users/me` |
+| `POST /api/v1/me/password` | bearer | `200 {accessToken, …}` | Body `{currentPassword, newPassword}`; other sessions logged out. Same implementation as `POST /users/me/password` |
+| `POST /api/v1/admin/users/{userId}/deactivate` (also `/api/v1/users/{userId}/deactivate`) | `ROLE_ADMIN` | `200` account (`SUSPENDED`) | Body `{reason}`; revokes all sessions; audited `USER_SUSPENDED`; not on own account (`422`), not the last active admin (`409`) |
+| `POST /api/v1/admin/users/{userId}/activate` (also `/api/v1/users/{userId}/activate`) | `ROLE_ADMIN` | `200` account | Body `{reason}`; back to `ACTIVE` (or `PENDING_VERIFICATION` if never verified); audited `USER_REACTIVATED` |
+| `GET /api/v1/users` | `ROLE_ADMIN` | `200 PageResponse<{id, email, fullName, status, emailVerified, roles, createdAt}>` | Query `q` (email or name fragment, wildcards literal), `status`, `role`, `page` (≥0), `size` (1–100, default 20); newest first |
+| `GET /api/v1/users/me` | bearer | `200 {id, email, status, emailVerified, roles, createdAt, lastLoginAt, profile}` | Never contains password hash, token version, login counters, refresh or verification tokens |
+| `GET /api/v1/users/me/roles` | bearer | `200 {userId, roles}` | e.g. `["DRIVER","HOST"]` |
+| `GET /api/v1/users/{userId}`, `GET /api/v1/users/{userId}/roles` | owner or `ROLE_ADMIN` | as above | Other users: `403 FORBIDDEN`; unknown id (admin): `404` |
+| `POST /api/v1/users/me/password` | bearer | `200 {accessToken, …}`, `Cache-Control: no-store` | Body `{currentPassword, newPassword}`; wrong current password `400` field `currentPassword`/`INCORRECT`; other sessions logged out |
+| `GET /api/v1/users/me/host-capability` | bearer | `200 {userId, status, displayName, bio, activatedAt, roles}` | `404` when not enabled; payout details never returned |
+| `POST /api/v1/users/me/host-capability` | bearer | `200` same | Body `{displayName (≤60), bio? (≤1000), acceptHostTerms: true}`; needs ACTIVE + verified email (`403 EMAIL_NOT_VERIFIED`) and a mobile number (`422 PHONE_REQUIRED`); creates `host_profiles` ACTIVE with terms time, adds HOST, keeps DRIVER; repeat calls change nothing; suspended host `409 HOST_CAPABILITY_SUSPENDED` |
+| `GET /api/v1/users/{userId}/addresses` | owner or `ROLE_ADMIN` | `200 [address]` | Read-only view for admins |
+| `GET /api/v1/profile` | bearer | `200 {userId, email, fullName, phone, phoneVerified, city, preferredLocale, photoKey, updatedAt}` | Always the caller's own profile (no id in the path) |
+| `PUT /api/v1/profile` | bearer | `200` profile | Body `{fullName (required, ≤100), city? (≤100, blank clears), preferredLocale? (e.g. en-IN, omitted keeps)}`; email is read-only (ignored) |
+| `PUT /api/v1/profile/phone` | bearer | `200` profile | Body `{phone}`; spaces/dots/hyphens/brackets ignored, `00` → `+`, must be E.164 (`400` field code `INVALID_PHONE`); a changed number becomes unverified |
+| `PUT /api/v1/profile/photo` | bearer | `200` profile | Body `{photoKey}`; must be `avatars/{ownUserId}/{uuid}.jpg` (`400 INVALID_PHOTO_KEY`); upload pipeline comes later |
+| `DELETE /api/v1/profile/photo` | bearer | `200` profile | Clears the reference |
+| `GET /api/v1/addresses` | bearer | `200 [ {id, type, label, line1, line2, landmark, locality, city, stateRegion, postalCode, countryCode, latitude, longitude, createdAt, updatedAt} ]` | Caller's HOME and BILLING addresses, oldest first |
+| `POST /api/v1/addresses` | bearer | `201` address + `Location` | Body as above without ids/times; `type` HOME or BILLING (CHARGER_SITE `400`, managed with chargers); `countryCode` default IN; IN needs a 6-digit PIN (`INVALID_PIN_CODE`); coordinates optional, together, ≤6 decimals; max 10 (`422 ADDRESS_LIMIT_REACHED`) |
+| `GET/PUT/DELETE /api/v1/addresses/{addressId}` | bearer (owner) | `200` / `200` / `204` | Another user's (or deleted, or charger-site) address: `404 NOT_FOUND`; delete is soft (`deleted_at`) |
 | `/api/v1/admin/**` | `ROLE_ADMIN` | – | URL rule; `403 FORBIDDEN` otherwise |
 | `/api/v1/host/**` | `ROLE_HOST` | – | URL rule; no host endpoints yet |
 | any other path | bearer | – | `401 UNAUTHENTICATED` / `TOKEN_EXPIRED` without a valid token |
@@ -167,15 +189,15 @@ Response conventions (docs/api-conventions.md): single resources are returned as
 
 Every response carries `X-Request-Id` (client value reused if it matches `[A-Za-z0-9-]{1,64}`, otherwise a 16-hex id). All errors use the body `{code, message, fieldErrors[], requestId, timestamp, details?}` (docs/api-conventions.md §5).
 
-Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `INVALID_OR_EXPIRED_TOKEN` 400, `UNAUTHENTICATED` 401, `TOKEN_EXPIRED` 401, `INVALID_CREDENTIALS` 401, `FORBIDDEN` 403, `EMAIL_NOT_VERIFIED` 403, `ACCOUNT_SUSPENDED` 403, `ORIGIN_NOT_ALLOWED` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONCURRENT_MODIFICATION` 409 (JPA optimistic lock), `EMAIL_ALREADY_REGISTERED` 409, `ACCOUNT_STATE_CONFLICT` 409, `UNSUPPORTED_MEDIA_TYPE` 415, `SELF_ACTION_NOT_ALLOWED` 422, `LOGIN_LOCKED` 423 (`details.retryAfterSeconds`), `RATE_LIMITED` 429 (`Retry-After`), `INTERNAL_ERROR` 500, `TRY_AGAIN` 503 (MySQL lock wait timeout / deadlock). Validation errors are reported for request bodies (`@Valid`), request parameters, path variables and headers (method validation), `@Validated` services (`ConstraintViolationException`), missing headers/parameters and wrong parameter types. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`; from services: `PASSWORD_POLICY`, `INCORRECT` (current password).
+Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `INVALID_OR_EXPIRED_TOKEN` 400, `UNAUTHENTICATED` 401, `TOKEN_EXPIRED` 401, `INVALID_CREDENTIALS` 401, `FORBIDDEN` 403, `EMAIL_NOT_VERIFIED` 403, `ACCOUNT_SUSPENDED` 403, `ORIGIN_NOT_ALLOWED` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONCURRENT_MODIFICATION` 409 (JPA optimistic lock), `EMAIL_ALREADY_REGISTERED` 409, `ACCOUNT_STATE_CONFLICT` 409, `UNSUPPORTED_MEDIA_TYPE` 415, `HOST_CAPABILITY_SUSPENDED` 409, `PHONE_REQUIRED` 422, `ADDRESS_LIMIT_REACHED` 422 (`details.maxAddresses`), `SELF_ACTION_NOT_ALLOWED` 422, `LOGIN_LOCKED` 423 (`details.retryAfterSeconds`), `RATE_LIMITED` 429 (`Retry-After`), `INTERNAL_ERROR` 500, `TRY_AGAIN` 503 (MySQL lock wait timeout / deadlock). Validation errors are reported for request bodies (`@Valid`), request parameters, path variables and headers (method validation), `@Validated` services (`ConstraintViolationException`), missing headers/parameters and wrong parameter types. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`; from services: `PASSWORD_POLICY`, `INCORRECT` (current password), `INVALID_PHONE`, `INVALID_PHOTO_KEY`, `INVALID_PIN_CODE`, `NOT_ALLOWED` (address type).
 
-Business endpoints: only the authentication endpoints above. Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
+Business endpoints: authentication, users, profile, addresses and host capability above (Swagger UI groups them under the tags Authentication, Users, Profile, Addresses, Admin: accounts). Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
 
 ## 6. Key business rules (summary)
 
 - Only `APPROVED` + published chargers of active Hosts are discoverable (BR-CHG-07).
-- Exact address visible only after booking confirmation (BR-PRIV-01).
-- One account can be Driver and Host; DRIVER at registration, HOST by onboarding, ADMIN never self-assigned (BR-ACC-04). Passwords 8–72 characters / ≤ 72 bytes with a letter and a digit (BR-ACC-02); 5 failed logins lock login for 15 minutes (BR-ACC-06).
+- Exact address visible only after booking confirmation (BR-PRIV-01). Personal data (profile, phone, addresses) is returned only to its owner and admins; another user's address id answers `404`.
+- One account can be Driver and Host; DRIVER at registration, HOST by enabling host capability (verified email + mobile number required), ADMIN never self-assigned (BR-ACC-04). Passwords 8–72 characters / ≤ 72 bytes with a letter and a digit (BR-ACC-02); 5 failed logins lock login for 15 minutes (BR-ACC-06).
 - Time-based booking, 30-minute steps, 30 min–12 h, overlaps prevented transactionally (BR-BOOK-05).
 - Price = max(hourly rate × hours, minimum price), calculated by backend, BigDecimal / DECIMAL(12,2), HALF_UP (BR-PAY-01/02).
 - Booking confirmed only by verified payment response or signed webhook (BR-PAY-05).
@@ -197,4 +219,5 @@ Business endpoints: only the authentication endpoints above. Conventions: docs/a
 - Initial database schema (Phase 3): Flyway migrations V1–V11 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone, clean databases) and 8.0. Development seed data for the `dev` profile. No Java entities or business logic yet.
 - Backend foundation (Prompt 6): profiles dev/test/prod, MySQL pool, JPA and Flyway settings, validated `app.*` properties, method/parameter validation errors, optimistic/pessimistic lock error mapping, `PageResponse`, request-id access logging and JSON logs in prod, CORS allow-list from environment, liveness/readiness probes (readiness checks MySQL), OpenAPI + Swagger UI (dev only by default).
 - Authentication and authorization (Prompt 7, backend): registration (DRIVER role, profile row, terms acceptance, verification email), email verification and resend, login with BCrypt cost 12 (seeded cost-10 hashes upgraded on login), generic credential errors, lockout from settings, 15-minute HS256 JWT access tokens, rotating refresh tokens in an `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth` cookie with reuse detection, logout and logout-all with immediate revocation, password reset and change, `GET /me`, admin deactivation/activation with audit log, `ADMIN_BOOTSTRAP_EMAIL`, URL role rules plus `@PreAuthorize`, Origin check on cookie endpoints, per-IP rate limit on public auth endpoints, daily token cleanup, bearer scheme in OpenAPI. Emails are not sent yet: `LoggingAuthEmailSender` logs the link in dev (the notification module will send them).
+- User and profile management (Prompt 8, backend): own account with roles and profile (`/users/me`), owner-or-admin reads of any account, admin user search, roles view, personal information (name, city, language), mobile number (E.164 normalisation, re-verification on change), profile photo reference limited to the caller's namespace, HOME/BILLING address CRUD with soft delete and a limit of 10, password change and admin activation/deactivation in the `/users` group (reusing the auth module's services), and host capability on a driver account (`host_profiles` ACTIVE + HOST role). Migration V13 adds `user_profiles.city`.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

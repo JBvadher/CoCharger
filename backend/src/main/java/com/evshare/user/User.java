@@ -140,4 +140,8 @@ public class User {
     public Instant getLastLoginAt() {
         return lastLoginAt;
     }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
 }

@@ -34,6 +34,17 @@ class CurrentUserTest {
     }
 
     @Test
+    void perUserResourcesAreLimitedToTheOwnerAndAdmins() {
+        CurrentUser driver = new CurrentUser(1, "a@b.in", UserStatus.ACTIVE, true, 1, Set.of(RoleCode.DRIVER));
+        CurrentUser admin = new CurrentUser(9, "x@b.in", UserStatus.ACTIVE, true, 1,
+                Set.of(RoleCode.DRIVER, RoleCode.ADMIN));
+        assertThatCode(() -> driver.requireSelfOrAdmin(1)).doesNotThrowAnyException();
+        assertThatCode(() -> admin.requireSelfOrAdmin(1)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> driver.requireSelfOrAdmin(2))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.FORBIDDEN));
+    }
+
+    @Test
     void securityErrorsMapToStableCodes() {
         assertThat(SecurityErrorHandlers.codeFor(new ApiAuthenticationException(ErrorCode.ACCOUNT_SUSPENDED)))
                 .isEqualTo(ErrorCode.ACCOUNT_SUSPENDED);

@@ -2,6 +2,8 @@ package com.evshare.user;
 
 import java.time.Instant;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -12,6 +14,21 @@ interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
 
     boolean existsByEmail(String email);
+
+    /**
+     * Admin user search. {@code pattern} is a lower-case LIKE pattern (wildcards escaped with a
+     * backslash) matched against the email and the profile name; null filters are ignored.
+     */
+    @Query(value = """
+            select u from User u
+             where (:status is null or u.status = :status)
+               and (:pattern is null or u.email like :pattern escape '\\'
+                    or exists (select p.userId from UserProfile p
+                                where p.userId = u.id and lower(p.fullName) like :pattern escape '\\'))
+               and (:role is null or exists (select ur.id.userId from UserRole ur join Role r on r.id = ur.id.roleId
+                                              where ur.id.userId = u.id and r.code = :role))""")
+    Page<User> search(@Param("pattern") String pattern, @Param("status") UserStatus status,
+                      @Param("role") RoleCode role, Pageable pageable);
 
     /** Atomic increment, so parallel wrong-password attempts are all counted. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

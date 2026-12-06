@@ -28,4 +28,11 @@ public record CurrentUser(long id, String email, UserStatus status, boolean emai
             throw new ApiException(ErrorCode.EMAIL_NOT_VERIFIED);
         }
     }
+
+    /** Owner-or-admin rule for per-user resources: other users get {@code 403 FORBIDDEN}. */
+    public void requireSelfOrAdmin(long userId) {
+        if (id != userId && !hasRole(RoleCode.ADMIN)) {
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        }
+    }
 }

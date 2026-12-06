@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation complete (profiles, MySQL/JPA/Flyway, validation, error handling, logging, CORS, health probes, OpenAPI). The database schema exists; no authentication or business features yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) are implemented in the backend. The frontend has no login or profile pages yet; no charger or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -111,6 +111,7 @@ Open http://localhost:5173. The home page shows "Backend: UP" when the backend i
 
 - Dev seed logins (dev profile only): `admin@evshare.test` / `EvShareDev-Admin-2026!`, `driver1@evshare.test` / `EvShareDev-Driver-2026!`, `host1@evshare.test` / `EvShareDev-Host-2026!` (more in `database/README.md`). `host1` holds both DRIVER and HOST.
 - Swagger UI (`/api/v1/docs`): call `POST /api/v1/auth/login`, copy `accessToken`, press **Authorize** and paste it.
+- Profile APIs (`/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`) are listed in Swagger UI under Users, Profile and Addresses; `admin@evshare.test` can call the admin user search `GET /api/v1/users`.
 - New registrations: the verification link is printed in the backend log (`[dev mail] Email verification for …`); post the part after `#token=` to `POST /api/v1/auth/verify-email` as `{"token": "…"}`. Password reset links work the same way.
 
 ## Tests and builds

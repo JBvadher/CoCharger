@@ -4,7 +4,7 @@ _Last updated: 2026-12-06_
 
 ## Current phase
 
-**Authentication and authorization (Prompt 7, backend): complete.** Registration, email verification, login with lockout, 15-minute JWT access tokens, rotating refresh tokens in an HttpOnly cookie with reuse detection, logout / logout-all, password reset and change, role-based access (one account can be DRIVER and HOST), admin account deactivation/activation, Origin-based CSRF protection and auth error handling are implemented and tested against MySQL. The frontend has no login pages yet (next prompt). No profile, host or charger modules.
+**User and profile management (Prompt 8, backend): complete.** On top of the Prompt 7 auth module: own account with roles and profile, owner-or-admin access to any account, admin user search, personal information, mobile number, profile photo reference, HOME/BILLING addresses, password change and admin activation/deactivation in the `/users` API group, and enabling host capability (HOST role) on a driver account. Implemented and tested against MySQL. The frontend has no login or profile pages yet (next prompt). No vehicle, charger or booking modules; full host onboarding (payout details) is not built.
 
 ## Completed prompts
 
@@ -267,6 +267,53 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Deactivating a user does not yet cancel bookings or hide listings (BR-ACC-07); added with those modules. HOST is granted only by data today (dev seed); host onboarding will grant it.
 - Access tokens are signed with one symmetric key; rotating `JWT_SECRET` logs everyone out after at most 15 minutes (refresh tokens keep working, so users get new tokens silently).
 
+### Prompt 8 – User and profile management (2026-12-06)
+
+**Scope:** view own profile, update personal information, mobile number and profile photo reference, manage addresses, change password, account activation/deactivation, view roles, enable host capability on a driver account; API groups `/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`; own data only unless admin; DTO validation; no password hashes, refresh tokens or verification data in responses; unit and integration tests; Swagger and docs. Built on branch `claude/project-thread-mrupix` (Prompt 7).
+
+**Implemented**
+1. **Users** (`user/UserController`, `UserDirectoryService`): `GET /users/me` (account, roles, profile), `GET /users/me/roles`, `GET /users/{id}` and `/users/{id}/roles` for the owner or an admin (others `403 FORBIDDEN`), admin-only `GET /users` search (`q` on email or name with LIKE wildcards matched literally, `status`, `role`, paging 1–100, newest first, roles loaded in one query per page). `CurrentUser.requireSelfOrAdmin` is the shared owner-or-admin check.
+2. **Profile** (`ProfileService`, `ProfileController`, always the caller's own profile): `GET/PUT /profile` (full name, city, preferred locale; email read-only), `PUT /profile/phone` (separators stripped, `00` → `+`, E.164 required, a changed number loses its verification), `PUT/DELETE /profile/photo` (key must be `avatars/{ownUserId}/{uuid}.jpg`, so a profile cannot point at another user's file or a private document).
+3. **Addresses** (`address` module): `GET/POST /addresses`, `GET/PUT/DELETE /addresses/{id}`, admin/owner read `GET /users/{id}/addresses`. HOME and BILLING only (CHARGER_SITE belongs to charger listings), IN default with 6-digit PIN check, paired coordinates with ≤ 6 decimals, max 10 per user (`422 ADDRESS_LIMIT_REACHED`), soft delete; another user's address is `404` (ids cannot be probed).
+4. **Password change and activation/deactivation reuse the auth module** (no duplicated logic): `POST /users/me/password` calls `AuthService.changePassword` (same as `/me/password`); `AdminAccountController` now also answers on `POST /users/{id}/deactivate|activate` (ADMIN via `@PreAuthorize`, audit log, last-admin and self rules unchanged).
+5. **Host capability** (`host` module, capability fields of `host_profiles` only): `GET/POST /users/me/host-capability` requires ACTIVE + verified email (BR-ACC-05) and a mobile number (`422 PHONE_REQUIRED`, FR-PROF-02), creates `host_profiles` ACTIVE with host-terms time, grants HOST and keeps DRIVER; repeat calls change nothing; suspended host capability `409 HOST_CAPABILITY_SUSPENDED`; a race on `uk_host_profiles_user` returns `409 CONCURRENT_MODIFICATION`. Roles are read per request, so the current access token passes `/host/**` immediately.
+6. **Privacy of responses:** DTOs expose only booleans for verification (`emailVerified`, `phoneVerified`); never password hash, token version, login counters, lock time, refresh/verification tokens or payout data (asserted in `UserProfileIT`). `UpdatePhoneRequest.toString()` is masked.
+7. **Migration V13** adds `user_profiles.city` (FR-PROF-01 lists city; V1 had no column).
+8. **Swagger:** tags Users, Profile, Addresses; all new endpoints documented with the bearer scheme (checked in `/api/v1/openapi.json`).
+
+**Files created**
+- `backend/src/main/resources/db/migration/V13__user_profile_city.sql`
+- `backend/src/main/java/com/evshare/user/`: `UserController`, `ProfileController`, `ProfileService`, `UserDirectoryService`, `ProfileResponse`, `UserResponse`, `UserSummaryResponse`, `UserRolesResponse`, `UpdateProfileRequest`, `UpdatePhoneRequest`, `ProfilePhotoRequest`
+- `backend/src/main/java/com/evshare/address/`: `Address`, `AddressType`, `AddressRepository`, `AddressService`, `AddressController`, `AddressRequest`, `AddressResponse`
+- `backend/src/main/java/com/evshare/host/`: `HostProfile`, `HostStatus`, `HostProfileRepository`, `HostCapabilityService`, `HostCapabilityController`, `EnableHostRequest`, `HostCapabilityResponse`
+- `backend/src/main/java/com/evshare/auth/AccountPasswordController.java`
+- Tests: `user/ProfileServiceTest`, `user/UserDirectoryServiceTest`, `user/UserProfileWebMvcTest`, `user/UserProfileIT`, `address/AddressRequestTest`, `address/AddressServiceTest`, `address/AddressWebMvcTest`, `host/HostCapabilityServiceTest`
+
+**Files modified**
+- `user/UserProfile.java` (all profile columns, `changePhone`, `changeAvatar`, `updatePersonalInfo`, default locale), `user/User.java` (`getCreatedAt`), `user/UserRepository.java` (admin search), `user/UserRoleRepository.java` (roles of a page of users), `security/CurrentUser.java` (`requireSelfOrAdmin`), `auth/AdminAccountController.java` (second path), `common/error/ErrorCode.java` (`HOST_CAPABILITY_SUSPENDED`, `PHONE_REQUIRED`, `ADDRESS_LIMIT_REACHED`)
+- Tests: `EvShareApplicationIT`, `database/SchemaMigrationIT` (13 migrations), `security/CurrentUserTest`
+- Docs: `project_details.md`, `docs/api-conventions.md` (§3.1, §3.3), `docs/database-design.md` (V13), `database/README.md`, `PROJECT_STATUS.md`
+
+**Dependencies added/changed:** none (backend or frontend).
+
+**APIs created:** `GET /api/v1/users`, `GET /api/v1/users/me`, `GET /api/v1/users/me/roles`, `POST /api/v1/users/me/password`, `GET|POST /api/v1/users/me/host-capability`, `GET /api/v1/users/{userId}`, `GET /api/v1/users/{userId}/roles`, `GET /api/v1/users/{userId}/addresses`, `POST /api/v1/users/{userId}/deactivate`, `POST /api/v1/users/{userId}/activate`, `GET|PUT /api/v1/profile`, `PUT /api/v1/profile/phone`, `PUT|DELETE /api/v1/profile/photo`, `GET|POST /api/v1/addresses`, `GET|PUT|DELETE /api/v1/addresses/{addressId}`. **Changed:** none (existing `/me`, `/me/password` and `/admin/users/...` unchanged). New error codes: `HOST_CAPABILITY_SUSPENDED` 409, `PHONE_REQUIRED` 422, `ADDRESS_LIMIT_REACHED` 422; new field codes `INVALID_PHONE`, `INVALID_PHOTO_KEY`, `INVALID_PIN_CODE`, `NOT_ALLOWED`.
+
+**Database changes:** V13 adds nullable `user_profiles.city VARCHAR(100)`. No new tables, keys or constraints (still 38 tables / 70 FKs / 100 checks). Existing data unchanged.
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify` (Docker + MySQL 8.4 via Testcontainers): **BUILD SUCCESS**. Unit/slice **121/121 passed** (new: ProfileServiceTest 17, UserDirectoryServiceTest 2, UserProfileWebMvcTest 5, AddressRequestTest 4, AddressServiceTest 4, AddressWebMvcTest 2, HostCapabilityServiceTest 6, CurrentUserTest +1; existing 80). Integration **69/69 passed**: UserProfileIT 12 (own account without secrets; other users 403 and admin 200; admin search by name, email, status, role, literal `%`; password change in `/users` logs out other sessions; admin deactivate/activate via `/users` with audit rows; personal info, phone normalisation and re-verification, photo key ownership; address CRUD, soft delete, other users' addresses 404, charger sites hidden, validation and the limit of 10; host capability: unverified 403, terms 400, no phone 422, then DRIVER+HOST, `/host/**` reachable with the same token, idempotent, suspended 409), AuthFlowIT 14, SchemaMigrationIT 27, DevSeedDataIT 7, EvShareApplicationIT 6, ProdProfileIT 3. All passed on the first full run.
+- After the full run one line changed (host activation time truncated to microseconds like the database); `HostCapabilityServiceTest` and `UserProfileIT` were re-run alone: 6/6 and 12/12 passed.
+- Manual: packaged JAR, `dev` profile, empty MySQL 8.4 container: 14 migrations applied (V1–V13 + seed), started; `/api/v1/openapi.json` lists all new paths; seeded `driver1@evshare.test` read `/users/me` (no secrets), `/addresses` (`[]`) and enabled host capability (roles `DRIVER`,`HOST`).
+- Frontend not touched; not re-run. Verified on Linux only.
+
+**Known limitations**
+- Self-service deactivation or deletion is not offered: activation/deactivation is the admin action (BR-ACC-09). Account deletion (FR-PROF-03) needs the booking and earnings checks of BR-ACC-08 and is left for the phase that has bookings.
+- Phone verification (OTP) does not exist yet; numbers are stored unverified (seeded numbers are verified).
+- No photo upload yet: only a reference in the caller's `avatars/{userId}/` namespace is stored; the file pipeline (architecture §9) comes with charger photos.
+- Host capability does not collect payout details (FR-HOST-02/04); host onboarding must add them before payouts. Host verifications (`host_verifications`) are not created.
+- The address limit is checked without a lock, so two parallel creates could reach 11.
+- Users are not shown their own CHARGER_SITE addresses here; the charger module will manage them.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -275,6 +322,7 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Windows and macOS runs not yet verified on real machines (only Linux).
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
+- Phone OTP verification, profile photo upload, account deletion (FR-PROF-03) and host payout details are still to be built.
 
 ## Next prompt
 
