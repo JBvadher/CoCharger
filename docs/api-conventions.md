@@ -70,7 +70,8 @@ Illustrative only – the full list is produced per module during implementation
 | `GET/PUT /profile`, `PUT /profile/phone`, `PUT/DELETE /profile/photo` | Profile (implemented, Prompt 8) | FR-PROF-01 |
 | `GET/POST /addresses`, `GET/PUT/DELETE /addresses/{id}` | Addresses (implemented, Prompt 8) | FR-PROF-01 |
 | `GET/POST /users/me/host-capability` | Host capability on a driver account (implemented, Prompt 8) | FR-HOST-01/03 |
-| `GET/POST /vehicles`, `PATCH/DELETE /vehicles/{id}` | Vehicles | FR-VEH |
+| `GET/POST /vehicles`, `GET/PUT/DELETE /vehicles/{id}`, `POST /vehicles/{id}/set-default` | Vehicles (implemented, Prompt 9; `PUT` = full replacement like addresses) | FR-VEH |
+| `GET /public/connector-types` | Connector type reference list (implemented, Prompt 9) | FR-VEH-01, FR-CHG |
 | `GET /public/chargers?lat=&lng=&radiusKm=&...` | Search | FR-SRCH |
 | `GET /public/chargers/{id}`, `GET /public/chargers/{id}/slots?date=`, `GET /public/chargers/{id}/reviews` | Details | FR-DET |
 | `GET /public/geo/search?q=` | Place search (backend-proxied geocoding) | FR-SRCH-01 |

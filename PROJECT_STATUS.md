@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-06 (Prompt 9)_
 
 ## Current phase
 
-**User and profile management (Prompt 8, backend): complete.** On top of the Prompt 7 auth module: own account with roles and profile, owner-or-admin access to any account, admin user search, personal information, mobile number, profile photo reference, HOME/BILLING addresses, password change and admin activation/deactivation in the `/users` API group, and enabling host capability (HOST role) on a driver account. Implemented and tested against MySQL. The frontend has no login or profile pages yet (next prompt). No vehicle, charger or booking modules; full host onboarding (payout details) is not built.
+**EV vehicle management (Prompt 9, backend): complete.** On top of Prompts 7–8 (auth, users, profile, addresses): drivers add, list, view, replace, delete and select a default vehicle at `/api/v1/vehicles` with manufacturer, model, variant, optional registration number, connector types, battery capacity, AC/DC charging power and an image reference; owner-only access; a public connector type list and a connector compatibility helper for the later charger search and booking modules. Implemented and tested against MySQL. The frontend has no login, profile or vehicle pages yet (the frontend auth prompt below is still next). No charger or booking modules.
 
 ## Completed prompts
 
@@ -314,6 +314,52 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - The address limit is checked without a lock, so two parallel creates could reach 11.
 - Users are not shown their own CHARGER_SITE addresses here; the charger module will manage them.
 
+### Prompt 9 – EV vehicle management (2026-12-06)
+
+**Scope:** add, update, delete, list and view own vehicles and select a default vehicle; fields manufacturer, model, variant, registration number (optional), connector type, battery capacity, AC and DC charging capacity, vehicle image reference; multiple vehicles per user; ownership authorization; connector compatibility support for later charger search; APIs under `/api/v1/vehicles`; validation, tests, docs. Built on branch `claude/project-thread-ogruud` (Prompt 8).
+
+**Implemented**
+1. **Migration V14** (additive): `vehicles.variant`, `ac_charging_kw`, `dc_charging_kw` (`DECIMAL(6,2)`, `> 0` checks), `image_key`, and a generated `registration_marker` with unique key `(user_id, registration_marker)`. The existing `vehicles` / `vehicle_connectors` / `connector_types` tables from V1 were reused; the existing `make` column is exposed as `manufacturer`.
+2. **Vehicle API** (`vehicle` module): `GET/POST /vehicles`, `GET/PUT/DELETE /vehicles/{id}`, `POST /vehicles/{id}/set-default`. Every query is scoped by owner, so another user's vehicle is `404 NOT_FOUND` (no id probing, architecture §6 layer 3). `PUT` is a full replacement (same as addresses; api-conventions §3.3 updated from the planned `PATCH`).
+3. **Connector types**: a vehicle lists one or more connector types (the user's "connector type"; FR-VEH-01 allows several, e.g. CCS2 + DOMESTIC_SOCKET for a portable cable), validated against active `connector_types` rows (`INVALID_CONNECTOR_TYPE`), upper-cased and de-duplicated, max 8.
+4. **Validation**: manufacturer and model required (≤ 60), variant/nickname ≤ 60, model year 1990–2100, battery 1–300 kWh (required), AC 1–50 kW (required, needs an AC-capable connector: `AC_NOT_SUPPORTED`), DC 1–500 kW (optional for AC-only vehicles, needs a DC connector: `DC_NOT_SUPPORTED`), at most 2 decimals; registration number optional, spaces/hyphens removed and upper-cased, 4–20 letters/digits (`INVALID_REGISTRATION`), unique among the user's live vehicles (`409 VEHICLE_ALREADY_REGISTERED`); image key must be `vehicles/{ownUserId}/{uuid}.jpg` (`INVALID_IMAGE_KEY`), like profile photos.
+5. **Default vehicle**: the first vehicle becomes the default; `set-default` clears the old default before setting the new one (one default per user is a unique key); deleting the default promotes the oldest remaining vehicle; list returns the default first.
+6. **Delete**: soft (`deleted_at`) so bookings keep their reference; blocked with `409 VEHICLE_IN_USE` while a `PENDING_PAYMENT`, `CONFIRMED` or `IN_PROGRESS` booking that has not ended uses it (FR-VEH-02, E13).
+7. **Limits and concurrency**: max 10 vehicles (`422 VEHICLE_LIMIT_REACHED`, FR-VEH-03). Every write first locks the owner's `users` row (`SELECT … FOR UPDATE`), so the limit, the single default and unique registration hold under parallel requests (unlike the address limit, which is still unlocked).
+8. **Connector compatibility** (`connector` module): `GET /api/v1/public/connector-types` (public reference list, also for charger forms and search filters); `ConnectorCompatibility.chargerConnectorsFor/isCompatible` (a vehicle can use a charger connector it lists; a CCS2 inlet also accepts a TYPE_2 plug and CCS1 a TYPE_1 plug; DOMESTIC_SOCKET is never implied, BR-BOOK-04); vehicle responses include `compatibleConnectorTypes`; `VehicleService.findCompatibleConnectorTypes(userId, vehicleId)` is the entry point for the charger search ("compatible with my vehicle", FR-SRCH-08) and booking validation.
+9. **Privacy**: the registration number is returned only to the owner (BR-PRIV-04); no admin vehicle view yet.
+10. **Swagger**: tags Vehicles and Reference data.
+
+**Files created**
+- `backend/src/main/resources/db/migration/V14__vehicle_management.sql`
+- `backend/src/main/java/com/evshare/vehicle/`: `Vehicle`, `VehicleRepository`, `VehicleService`, `VehicleController`, `VehicleRequest`, `VehicleResponse`, `VehicleValues`
+- `backend/src/main/java/com/evshare/connector/`: `ConnectorType`, `ConnectorCurrent`, `ConnectorTypeRepository`, `ConnectorTypeService`, `ConnectorTypeController`, `ConnectorTypeResponse`, `ConnectorCompatibility`
+- Tests: `vehicle/VehicleServiceTest`, `vehicle/VehicleWebMvcTest`, `vehicle/VehicleIT`, `connector/ConnectorCompatibilityTest`
+
+**Files modified**
+- `common/error/ErrorCode.java` (`VEHICLE_LIMIT_REACHED` 422, `VEHICLE_ALREADY_REGISTERED` 409, `VEHICLE_IN_USE` 409)
+- Tests: `EvShareApplicationIT` (14 migrations), `database/SchemaMigrationIT` (14 migrations, new V14 constraint test)
+- Docs: `README.md`, `project_details.md`, `docs/api-conventions.md` (§3.3), `docs/database-design.md` (V14), `database/README.md`, `PROJECT_STATUS.md`
+
+**Dependencies added/changed:** none (backend or frontend).
+
+**APIs created:** `GET /api/v1/vehicles`, `POST /api/v1/vehicles`, `GET /api/v1/vehicles/{vehicleId}`, `PUT /api/v1/vehicles/{vehicleId}`, `DELETE /api/v1/vehicles/{vehicleId}`, `POST /api/v1/vehicles/{vehicleId}/set-default`, `GET /api/v1/public/connector-types`. **Changed:** none. New field codes: `INVALID_CONNECTOR_TYPE`, `AC_NOT_SUPPORTED`, `DC_NOT_SUPPORTED`, `INVALID_REGISTRATION`, `INVALID_IMAGE_KEY`.
+
+**Database changes:** V14 adds 4 nullable columns and 1 generated column to `vehicles`, 1 unique key and 2 check constraints (38 tables, 70 FKs, 102 checks). Existing data unchanged (dev seed vehicles keep NULL variant/charging power/image).
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify` (Docker + MySQL 8.4 via Testcontainers): unit/slice **138/138 passed** (new: VehicleServiceTest 11, VehicleWebMvcTest 2, ConnectorCompatibilityTest 4; existing 121). Integration **75/76** on the first full run: VehicleIT 5/6, because the test created an AC-only (TYPE_2) vehicle with a DC power value, which the service correctly rejected; the test data was fixed and VehicleIT re-run alone: **6/6 passed**, BUILD SUCCESS. The other ITs passed in the full run: SchemaMigrationIT 28, DevSeedDataIT 7, UserProfileIT 12, AuthFlowIT 14, EvShareApplicationIT 6, ProdProfileIT 3. No main code changed after the full run.
+- VehicleIT covers: public connector list; create/read/replace/soft delete with registration normalisation, compatibility list and `vehicle_connectors` rows; optional fields cleared on replace; default selection, idempotency, default-first ordering and promotion on delete; another user's vehicle 404 on get/put/set-default/delete and invisible in lists; anonymous 401; unknown connector, DC on AC-only, foreign image key, bad registration, missing required fields; duplicate registration 409 (and the same plate allowed for another user); the 10-vehicle limit with one default.
+- Manual: packaged JAR, `dev` profile, empty MySQL 8.4 container: 15 migrations applied (V1–V14 + seed); `/api/v1/openapi.json` lists the new paths; seeded `driver2@evshare.test` listed its two vehicles (default first, compatibility lists); after inserting a `CONFIRMED` future booking for one vehicle by SQL, `DELETE` returned `409 VEHICLE_IN_USE`; after setting that booking to `EXPIRED`, `DELETE` returned `204`; creating a vehicle normalised `mh 12 xy 4321` to `MH12XY4321`.
+- Frontend not touched; not re-run. Verified on Linux only.
+
+**Known limitations**
+- No image upload yet: only a reference in the caller's `vehicles/{userId}/` namespace is stored (file pipeline comes with charger photos, architecture §9).
+- Admins cannot view a user's vehicles yet (not requested); the host's view of a booking's plate (FR-VEH-04) comes with bookings.
+- The vehicle list is not paginated (max 10 items).
+- `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
+- Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -322,7 +368,8 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Windows and macOS runs not yet verified on real machines (only Linux).
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
-- Phone OTP verification, profile photo upload, account deletion (FR-PROF-03) and host payout details are still to be built.
+- Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03) and host payout details are still to be built.
+- Frontend pages for auth, profile and vehicles are not built yet.
 
 ## Next prompt
 

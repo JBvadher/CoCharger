@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) are implemented in the backend. The frontend has no login or profile pages yet; no charger or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility) are implemented in the backend. The frontend has no login or profile pages yet; no charger or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -74,7 +74,7 @@ Option B – local MySQL: create the database and user once (edit the password i
 mysql -u root -p < database/create-database.sql
 ```
 
-Tables are created by Flyway migrations when the backend starts (initial schema `V1`–`V11`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
+Tables are created by Flyway migrations when the backend starts (migrations `V1`–`V14`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
 
 ### 2. Start the backend (port 8080)
 
@@ -112,6 +112,7 @@ Open http://localhost:5173. The home page shows "Backend: UP" when the backend i
 - Dev seed logins (dev profile only): `admin@evshare.test` / `EvShareDev-Admin-2026!`, `driver1@evshare.test` / `EvShareDev-Driver-2026!`, `host1@evshare.test` / `EvShareDev-Host-2026!` (more in `database/README.md`). `host1` holds both DRIVER and HOST.
 - Swagger UI (`/api/v1/docs`): call `POST /api/v1/auth/login`, copy `accessToken`, press **Authorize** and paste it.
 - Profile APIs (`/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`) are listed in Swagger UI under Users, Profile and Addresses; `admin@evshare.test` can call the admin user search `GET /api/v1/users`.
+- Vehicle APIs (`/api/v1/vehicles`) are listed under Vehicles; the connector type list `GET /api/v1/public/connector-types` (Reference data) needs no login. `driver1@evshare.test` and `driver2@evshare.test` have seeded vehicles.
 - New registrations: the verification link is printed in the backend log (`[dev mail] Email verification for …`); post the part after `#token=` to `POST /api/v1/auth/verify-email` as `{"token": "…"}`. Password reset links work the same way.
 
 ## Tests and builds

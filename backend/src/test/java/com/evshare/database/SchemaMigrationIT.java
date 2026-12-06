@@ -64,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(13);
+        assertThat(history).hasSize(14);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -437,6 +437,20 @@ class SchemaMigrationIT {
     void holdMustExpireAfterItIsCreated() {
         long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
         assertRejected("INSERT INTO booking_holds (booking_id, expires_at) VALUES (" + bookingId + ", NOW(6) - INTERVAL 1 MINUTE)");
+    }
+
+    @Test
+    void vehicleChargingPowerIsPositiveAndRegistrationUniquePerUserAmongLiveVehicles() {
+        assertRejected("UPDATE vehicles SET dc_charging_kw = 0 WHERE id = " + vehicleId);
+        assertRejected("UPDATE vehicles SET ac_charging_kw = -1 WHERE id = " + vehicleId);
+        jdbc.update("UPDATE vehicles SET registration_number = 'KA01AB1234', variant = 'LR', ac_charging_kw = 7.20,"
+                + " dc_charging_kw = 50.00, image_key = 'vehicles/1/x.jpg' WHERE id = ?", vehicleId);
+        assertRejected("INSERT INTO vehicles (user_id, make, model, registration_number) VALUES ("
+                + driverId + ", 'MG', 'ZS EV', 'KA01AB1234')");
+        jdbc.update("INSERT INTO vehicles (user_id, make, model, registration_number, deleted_at)"
+                + " VALUES (?, 'MG', 'ZS EV', 'KA01AB1234', NOW(6))", driverId);
+        jdbc.update("INSERT INTO vehicles (user_id, make, model, registration_number) VALUES (?, 'MG', 'ZS EV', 'KA01AB1234')",
+                hostUserId);
     }
 
     @Test
