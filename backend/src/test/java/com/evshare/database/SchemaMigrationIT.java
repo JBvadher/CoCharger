@@ -62,8 +62,13 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(10);
+        assertThat(history).hasSize(11);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
+        assertThat(history).extracting(row -> row.get("version"))
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        Integer repeatable = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
+        assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
     }
 
     @Test
@@ -379,11 +384,57 @@ class SchemaMigrationIT {
     @Test
     void holdReleaseNeedsReasonAndFinancialRowsCannotBeDeletedThroughParents() {
         long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
-        jdbc.update("INSERT INTO booking_holds (booking_id, expires_at) VALUES (?, NOW(6))", bookingId);
+        jdbc.update("INSERT INTO booking_holds (booking_id, expires_at) VALUES (?, NOW(6) + INTERVAL 10 MINUTE)", bookingId);
         assertRejected("UPDATE booking_holds SET released_at = NOW(6) WHERE booking_id = " + bookingId);
-        assertRejected("INSERT INTO booking_holds (booking_id, expires_at) VALUES (" + bookingId + ", NOW(6))");
+        assertRejected("INSERT INTO booking_holds (booking_id, expires_at) VALUES (" + bookingId + ", NOW(6) + INTERVAL 1 MINUTE)");
         assertRejected("DELETE FROM chargers WHERE id = " + chargerId);
         assertRejected("DELETE FROM users WHERE id = " + driverId);
+    }
+
+    @Test
+    void bookingVehicleMustBelongToTheDriver() {
+        jdbc.update("INSERT INTO vehicles (user_id, make, model) VALUES (?, 'Ola', 'S1')", hostUserId);
+        long hostVehicle = lastId();
+        assertRejected("""
+                INSERT INTO bookings (reference, charger_id, driver_user_id, vehicle_id, connector_type, vehicle_label,
+                                      start_at, end_at, currency, total_amount, charger_pricing_id, commission_rule_id,
+                                      cancel_full_refund_min_hours, cancel_partial_refund_min_hours,
+                                      cancel_partial_refund_percent, idempotency_key)
+                VALUES ('EVS-ABC234', %d, %d, %d, 'TYPE_2', 'Ola S1', '2027-01-04 10:00:00', '2027-01-04 11:00:00',
+                        'INR', 80.00, %d, %d, 24, 2, 50.00, 'k')""".formatted(
+                chargerId, driverId, hostVehicle, pricingId, commissionRuleId));
+    }
+
+    @Test
+    void bookingDurationIsBoundedBetweenHalfAnHourAndOneDay() {
+        assertThatThrownBy(() -> insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-05 10:30:00", "k1"))
+                .as("longer than 24 h").isInstanceOf(DataAccessException.class);
+        insertBooking("EVS-ABC235", "2027-01-04 10:00:00", "2027-01-04 10:30:00", "k2");
+    }
+
+    @Test
+    void moneyRowsMustUseTheBookingCurrency() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        assertRejected("INSERT INTO payments (booking_id, provider, provider_order_id, amount, currency, idempotency_key)"
+                + " VALUES (" + bookingId + ", 'RAZORPAY', 'order_1', 160.00, 'USD', 'pk1')");
+        jdbc.update("""
+                INSERT INTO payments (booking_id, provider, provider_order_id, provider_payment_id, amount, currency,
+                                      status, verification_source, verified_at, idempotency_key)
+                VALUES (?, 'RAZORPAY', 'order_1', 'pay_1', 160.00, 'INR', 'SUCCEEDED', 'WEBHOOK', NOW(6), 'pk1')""",
+                bookingId);
+        long paymentId = lastId();
+        assertRejected("INSERT INTO refunds (payment_id, amount, currency, reason_code, idempotency_key) VALUES ("
+                + paymentId + ", 10.00, 'USD', 'ADMIN_CANCELLATION', 'rk1')");
+        long otherBooking = insertBooking("EVS-ABC235", "2027-01-05 10:00:00", "2027-01-05 12:00:00", "key-2");
+        assertRejected("INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, payment_id, currency, gross_amount,"
+                + " commission_rate, commission_amount, net_amount) VALUES (" + hostProfileId + ", " + otherBooking
+                + ", 'BOOKING_PAYMENT', " + paymentId + ", 'INR', 160.00, 12.00, 19.20, 140.80)");
+    }
+
+    @Test
+    void holdMustExpireAfterItIsCreated() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        assertRejected("INSERT INTO booking_holds (booking_id, expires_at) VALUES (" + bookingId + ", NOW(6) - INTERVAL 1 MINUTE)");
     }
 
     @Test

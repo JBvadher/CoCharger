@@ -4,7 +4,7 @@ _Last updated: 2026-12-06_
 
 ## Current phase
 
-**Phase 3 – Initial database schema: complete.** Flyway migrations V1–V10 create the full MySQL schema (33 tables) and reference data; validated against real MySQL. No Java entities or business logic yet.
+**Phase 3 – Database foundation: complete.** Flyway migrations V1–V11 create the full MySQL schema (33 tables) and reference data; the schema was reviewed and validated on clean MySQL databases; development seed data loads with the `dev` profile. No Java entities or business logic yet.
 
 ## Completed prompts
 
@@ -129,6 +129,45 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Messaging tables exist but messaging is not an MVP feature yet.
 - Verified on Linux only (Docker MySQL); the SQL uses no OS-specific features.
 
+### Prompt 5 – Database validation and development seed data (2026-12-06)
+
+**Scope:** Review all migrations (foreign keys, indexes, unique constraints, money precision, timestamps, booking constraints, ordering); add repeatable development seed data (1 admin, 2 drivers, 2 hosts, vehicles, chargers, connectors, amenities, availability) with documented temporary passwords; verify on clean databases; update docs; commit.
+
+**Review findings** (details in docs/database-design.md §12): ordering, timestamps, money precision, index coverage and unique keys were correct. Five cross-table gaps were found and fixed in a **new additive migration** (applied migrations were not edited):
+1. A booking could use another user's vehicle → composite FK `(vehicle_id, driver_user_id)` → `vehicles (id, user_id)`.
+2. Booking length had no upper bound → `CHECK TIMESTAMPDIFF(MINUTE) BETWEEN 30 AND 1440` (business max 12 h stays a setting).
+3. Payments, refunds and earnings could use a different currency than their booking → composite FKs on `(…, currency)`.
+4. A payment-sourced earning could reference another booking's payment → composite FK `(payment_id, booking_id)` → `payments (id, booking_id)`.
+5. A hold could expire before it was created → `CHECK (expires_at > created_at)`.
+
+**Files created**
+- `backend/src/main/resources/db/migration/V11__cross_table_integrity.sql`.
+- `backend/src/main/resources/db/dev-seed/R__dev_seed_data.sql` – Flyway repeatable migration, insert-if-missing, dev profile only.
+- `backend/src/test/java/com/evshare/database/DevSeedDataIT.java` – 6 tests with the `dev` profile.
+
+**Files modified**
+- `backend/src/main/resources/application-dev.yml` – Flyway locations `classpath:db/migration,classpath:db/dev-seed`.
+- `backend/src/main/resources/application-prod.yml` – Flyway locations pinned to `classpath:db/migration`.
+- `backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` – expects V1–V11 in order and no repeatable migration; 4 new tests for V11; hold inserts use a future expiry.
+- `docs/database-design.md` (v1.1: V11, totals, §12 validation review, §13 dev seed and credentials), `database/README.md` (dev seed + logins), `README.md`, `project_details.md`, `PROJECT_STATUS.md`.
+
+**Dependencies:** none added. **APIs:** none.
+
+**Database changes:** V11 adds 3 unique keys, 5 foreign keys, 2 check constraints (totals now 65 FKs, 91 checks, 132 indexes). Dev seed (dev profile only): 5 users, 5 profiles, 8 role grants, 2 host profiles, 2 host verifications, 3 addresses, 4 chargers, 5 connectors, 8 amenity links, 4 prices, 26 availability rules, 4 vehicles, 8 vehicle connectors.
+
+**Temporary development passwords** (also in docs/database-design.md §13 and database/README.md; fictional `.test` accounts, never for deployed environments): `admin@evshare.test` / `EvShareDev-Admin-2026!`; `driver1|driver2@evshare.test` / `EvShareDev-Driver-2026!`; `host1|host2@evshare.test` / `EvShareDev-Host-2026!`.
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify`: BUILD SUCCESS. Unit 7/7 passed. Integration 35/35 passed on MySQL 8.4 (Testcontainers, a fresh database per test class): `SchemaMigrationIT` 27, `DevSeedDataIT` 6, `EvShareApplicationIT` 2. During the work `DevSeedDataIT` failed once because the test expected 31 availability rules; the seed creates 26 (7+7+7+5), so the expectation was corrected.
+- Clean databases, packaged app against standalone MySQL 8.4.7 as non-root user: `dev` profile on an empty database applied 12 migrations (V1–V11 + seed), health UP; second start "Schema is up to date"; `prod` profile on another empty database applied 11 migrations, 0 users, no repeatable-migration row.
+- MySQL 8.0.46: V11 and the seed (twice) applied with the `mysql` client without errors (5 users, 26 rules).
+- Frontend not touched; not re-run.
+
+**Known limitations**
+- The seed stores BCrypt hashes in `$2a$` format without a `{bcrypt}` prefix; the auth phase must configure its encoder accordingly.
+- No seeded bookings, payments or reviews (created through app flows later). No charger images (no files in the repository).
+- Business rules spanning rows remain service-level (see docs/database-design.md §6).
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -139,4 +178,4 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 ## Next prompt
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/database-design.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 4: authentication and user accounts only. The `users`, `roles`, `user_roles` and `user_profiles` tables already exist (V1); add migration `V11` for `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens` and `terms_acceptances` (additive only). Implement JPA entities for those tables and the `user` and `auth` modules: register (DRIVER role and `user_profiles` row, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout using the `auth.*` settings, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, docs/database-design.md, project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/database-design.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 4: authentication and user accounts only. The `users`, `roles`, `user_roles` and `user_profiles` tables already exist (V1, V11) and the `dev` profile seeds test accounts (docs/database-design.md §13, BCrypt `$2a$` hashes); add migration `V12` for `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens` and `terms_acceptances` (additive only). Implement JPA entities for those tables and the `user` and `auth` modules: register (DRIVER role and `user_profiles` row, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout using the `auth.*` settings, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, docs/database-design.md, project_details.md and PROJECT_STATUS.md and commit.

@@ -57,7 +57,7 @@ Option B – local MySQL: create the database and user once (edit the password i
 mysql -u root -p < database/create-database.sql
 ```
 
-Tables are created by Flyway migrations when the backend starts (initial schema `V1`–`V10`, see [docs/database-design.md](docs/database-design.md)). Details: [database/README.md](database/README.md).
+Tables are created by Flyway migrations when the backend starts (initial schema `V1`–`V11`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
 
 ### 2. Start the backend (port 8080)
 

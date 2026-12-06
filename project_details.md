@@ -51,9 +51,10 @@ CoCharger/
 │       │   └── security/SecurityConfig.java            # stateless; only /api/v1/health public
 │       ├── main/resources/
 │       │   ├── application.yml, application-dev.yml, application-prod.yml
-│       │   └── db/migration/                           # Flyway V1–V10: initial schema + reference data
+│       │   ├── db/migration/                           # Flyway V1–V11: schema, reference data, integrity fixes
+│       │   └── db/dev-seed/                            # R__dev_seed_data.sql (dev profile only)
 │       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
-│                                                       #   (database/SchemaMigrationIT: schema checks)
+│                                                       #   (database/SchemaMigrationIT, DevSeedDataIT)
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
 │   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
@@ -81,12 +82,12 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 
 - One `.env` at the repository root (copied from `.env.example`). The backend imports it via `spring.config.import: optional:file:../.env[.properties]` (and `./.env` when started from the root); the frontend reads it via Vite `envDir: '..'`. Only `VITE_*` values reach browser code.
 - Spring profile defaults to `dev` (`spring.profiles.default`). `SPRING_PROFILES_ACTIVE` must be a real environment variable to change it. `application-prod.yml` removes datasource defaults so production fails fast if they are missing.
-- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`, migrations V1–V10).
+- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`, migrations V1–V11). The `dev` profile adds `classpath:db/dev-seed` (development seed data); the `prod` profile pins locations to `classpath:db/migration` only.
 - Actuator: only `health` exposed at `/api/v1/health`, details/components hidden, probe groups disabled.
 
 ## 4. Database schema (implemented)
 
-The initial MySQL schema is implemented as Flyway migrations `V1`–`V10` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). No JPA entities exist yet; each module maps its tables when it is implemented (Hibernate `validate`).
+The initial MySQL schema is implemented as Flyway migrations `V1`–`V11` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). No JPA entities exist yet; each module maps its tables when it is implemented (Hibernate `validate`).
 
 | Group (migration) | Tables |
 |---|---|
@@ -100,8 +101,10 @@ The initial MySQL schema is implemented as Flyway migrations `V1`–`V10` in `ba
 | Engagement (V8) | `reviews` (one per booking), `conversations`, `messages`, `notifications` (outbox + in-app) |
 | Admin (V9) | `admin_audit_logs` (append-only) |
 | Seed (V10) | roles, 8 connector types, 10 amenities, global 12% commission rule, platform settings |
+| Integrity (V11) | composite FKs: booking vehicle owned by the driver, payments/refunds/earnings in the booking currency, payment earnings tied to the payment's booking; booking length 30 min–24 h; hold expiry after creation |
+| Dev seed (`db/dev-seed`, dev profile only) | 1 admin, 2 drivers, 2 hosts (temporary passwords in docs/database-design.md §13 and database/README.md), 4 vehicles, 4 chargers (2 approved + published, 1 pending, 1 draft) with connectors, amenities, prices and 26 availability rules |
 
-Key properties: 33 InnoDB `utf8mb4_0900_ai_ci` tables, 60 foreign keys, 89 CHECK constraints; UTC `DATETIME(6)`; money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`; `created_at`/`updated_at` everywhere except the two append-only logs; soft deletion for users, chargers, vehicles, addresses, messages (reviews hidden); financial rows never cascade-deleted; partial unique rules (one default vehicle, one current price, one current commission rule per scope, one cover image) via generated columns; booking overlap prevention stays the charger-row lock (architecture §7.3) with the overlap query reading `booking_holds`.
+Key properties: 33 InnoDB `utf8mb4_0900_ai_ci` tables, 65 foreign keys, 91 CHECK constraints; UTC `DATETIME(6)`; money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`; `created_at`/`updated_at` everywhere except the two append-only logs; soft deletion for users, chargers, vehicles, addresses, messages (reviews hidden); financial rows never cascade-deleted; partial unique rules (one default vehicle, one current price, one current commission rule per scope, one cover image) via generated columns; booking overlap prevention stays the charger-row lock (architecture §7.3) with the overlap query reading `booking_holds`.
 
 Deferred to their own phases: `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` (auth), `payment_webhook_events` (payments), `issues`, `review_reports`.
 
@@ -140,5 +143,5 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 
 - Business analysis and requirements documentation (Phase 0).
 - Architecture and API conventions documentation (Phase 1).
-- Initial database schema (Phase 3): Flyway migrations V1–V10 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone) and 8.0. No Java entities or business logic yet.
+- Initial database schema (Phase 3): Flyway migrations V1–V11 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone, clean databases) and 8.0. Development seed data for the `dev` profile. No Java entities or business logic yet.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

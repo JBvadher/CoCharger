@@ -1,4 +1,11 @@
 # Development profile: verbose SQL off by default, readable logs.
+spring:
+  flyway:
+    # Development seed data (fictional users with documented temporary passwords,
+    # sample chargers, vehicles). Never loaded by the prod or test profiles.
+    # Skip it by setting SPRING_FLYWAY_LOCATIONS=classpath:db/migration.
+    locations: classpath:db/migration,classpath:db/dev-seed
+
 logging:
   level:
     com.evshare: DEBUG

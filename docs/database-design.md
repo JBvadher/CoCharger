@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Document status | v1.0 – initial schema (Phase 3, 2026-12-06) |
-| Source of truth | Flyway migrations in `backend/src/main/resources/db/migration/` (`V1`–`V10`). This document explains them; if the two ever disagree, the SQL wins and this file must be corrected. |
+| Document status | v1.1 – initial schema validated, cross-table integrity migration and development seed data (Phase 3, 2026-12-06) |
+| Source of truth | Flyway migrations in `backend/src/main/resources/db/migration/` (`V1`–`V11`), plus the development-only seed in `backend/src/main/resources/db/dev-seed/`. This document explains them; if the two ever disagree, the SQL wins and this file must be corrected. |
 | Related | [architecture.md §4](architecture.md#4-database-architecture) (platform decisions), [business-rules.md](business-rules.md) (rules referenced as `BR-*`), [ER diagram (SVG)](database-er-diagram.svg) |
 
 This document supersedes the *planned* table list in architecture.md §4.2 and §4.3 (see §9 for the differences).
@@ -61,8 +61,10 @@ The application never writes these columns; JPA entities simply do not map them.
 | `V8__reviews_messaging_notifications.sql` | `reviews`, `conversations`, `messages`, `notifications` |
 | `V9__admin_audit_logs.sql` | `admin_audit_logs` |
 | `V10__seed_reference_data.sql` | Reference rows only: 3 roles, 8 connector types, 10 amenities, the 12% global commission rule, 21 platform settings |
+| `V11__cross_table_integrity.sql` | Fixes from the validation review (§12): booking vehicle must belong to the driver, booking length 30 min–24 h, payments/refunds/earnings in the booking's currency, payment-sourced earnings belong to the payment's booking, hold expiry after creation |
+| `db/dev-seed/R__dev_seed_data.sql` | **Development only** (dev profile): sample accounts, hosts, vehicles and chargers (§13) |
 
-Totals: 33 tables, 60 foreign keys, 89 check constraints, 126 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.7.
+Totals after V11: 33 tables, 65 foreign keys, 91 check constraints, 132 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.7.
 
 Requested-name mapping: *charger listings* → `chargers` (name kept from the architecture and the booking lock SQL), *charger images* → `charger_images`, *availability rules* → `availability_rules`, *blocked dates* → `charger_blocked_periods` (UTC ranges, not whole dates), *booking price breakdown* → `booking_price_items`, *system settings* → `system_settings`.
 
@@ -444,7 +446,7 @@ Messaging is not in the MVP feature list (business-requirements.md); the tables 
 | User deletion (NFR-09) = anonymisation: status `DELETED`, `deleted_at`, email replaced with a unique placeholder, password hash and profile personal fields cleared, addresses and vehicles soft-deleted. Bookings, payments and reviews keep pointing at the row. | `users`, `user_profiles` |
 | Immutable rows by convention: `charger_pricing` and `commission_rules` once referenced, `booking_status_history`, `admin_audit_logs`, `PAID_OUT` earnings. In production the application user can additionally be denied `UPDATE, DELETE` on `admin_audit_logs` and `booking_status_history`. No triggers are used (they would need extra privileges with binary logging and hide logic from the code). | – |
 
-**Enforced in the database:** keys, uniqueness (including the partial uniques in §2.1), allowed status/enum values, status ⇔ timestamp consistency, money signs, earnings arithmetic, slot alignment, time ranges, formats (booking reference, phone, currency, country).
+**Enforced in the database:** keys, uniqueness (including the partial uniques in §2.1), allowed status/enum values, status ⇔ timestamp consistency, money signs, earnings arithmetic, slot alignment, time ranges and booking length (30 min–24 h), booking vehicle owned by the driver, one currency per booking across payments/refunds/earnings, formats (booking reference, phone, currency, country).
 **Enforced in services (cannot be expressed in MySQL without triggers):** booking overlap (lock + query), non-overlapping weekly windows, refund cap per payment, price items summing to the total, discoverability (BR-CHG-07 spans users, host profiles and chargers), state-machine transition order.
 
 ## 7. Seed data (V10)
@@ -485,13 +487,60 @@ These belong to a module's own migration when it is implemented, so they can be 
 
 | Table | Phase |
 |---|---|
-| `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` | Authentication and user accounts |
+| `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` | Authentication and user accounts (next migration, `V12`) |
 | `payment_webhook_events` (unique provider event id, BR-PAY-06) | Payments |
 | `issues` (booking problem reports) | Session completion / support |
 | `review_reports` | Reviews moderation |
 
 ## 11. Validation
 
-`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (23 tests): all 10 migrations succeed; exactly the 33 tables exist, all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads.
+`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (27 tests): migrations V1–V11 succeed in order and no repeatable (dev seed) migration ran; exactly the 33 tables exist, all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads, and (V11) a booking with another user's vehicle, bookings over 24 h, payments/refunds in a different currency, an earning linked to another booking's payment and a hold that expires before it was created.
+
+`DevSeedDataIT.java` (6 tests) starts the application with the `dev` profile on a clean MySQL 8.4 and checks that the seed runs last as a repeatable migration, the documented passwords match the stored BCrypt hashes, roles per account, vehicles with connectors, the four chargers' workflow states, that exactly the two approved chargers are discoverable with price, availability and connectors, and that executing the seed script again changes no row count.
 
 The migrations were also applied by the running application (`java -jar`) to a standalone MySQL 8.4.7 server as the non-root `evshare` user (second start: "Schema is up to date"), and the ten SQL files were applied in order to MySQL 8.0.46 with the `mysql` client to confirm 8.0 compatibility (33 tables, 21 settings, no errors).
+
+## 12. Validation review (2026-12-06)
+
+All migrations were re-read and checked against `information_schema` on a migrated MySQL 8.4.7 database.
+
+| Area | Result |
+|---|---|
+| Migrations | 11 versioned files, contiguous versions `V1`–`V11`, each additive (only `CREATE TABLE`, `ALTER TABLE ... ADD`, `INSERT`). Applied migrations are not edited: the fixes below went into the new `V11`. |
+| Ordering | Flyway sorts versions numerically (V10 and V11 run after V9). Every table is created after the tables it references (V1 users → V2 hosts → V3 chargers → V4 commission/settings → V5 bookings → V6 payments → V7 earnings → V8 engagement → V9 audit → V10 reference rows → V11 constraints). The dev seed is a repeatable migration, which Flyway always runs after all versioned ones. Verified by the expected-order assertion in `SchemaMigrationIT`. |
+| Foreign keys | Every `*_id` column has a foreign key except deliberate ones: provider ids (`provider_order_id`, `provider_payment_id`, `provider_refund_id`), `admin_audit_logs.target_id` (polymorphic with `target_type`) and `request_id`. Delete rules: RESTRICT everywhere except the composition children listed in §6. **Gaps fixed in V11:** a booking could reference a vehicle of another user; payments, refunds and earnings could carry a currency different from their booking; a payment-sourced earning could point to a different booking than its payment. |
+| Indexes | Every foreign key has a supporting index (InnoDB requires it). No index is a left prefix of another non-unique index (checked by query). Query paths covered: discovery, connector and amenity filters, overlap check, job scans (hold expiry, status/start, status/end, outbox, reconciliation), owner lists, admin queues. |
+| Unique constraints | Natural keys (email, role/amenity/setting codes, booking reference, storage keys), idempotency keys (booking per driver, payment, refund), provider ids (per provider / per payment), one-per-parent rules (host profile per user, hold/review/conversation per booking, earning per payment and per refund) and the partial uniques in §2.1. |
+| Money precision | All 12 amount columns are `DECIMAL(12,2)` (max 9,999,999,999.99); percentages `DECIMAL(5,2)` with 0–100 checks; quantity `DECIMAL(10,2)`; no `FLOAT`/`DOUBLE`. Sign checks: amounts > 0 on bookings, payments, refunds, payouts; earnings positive for payments, negative for refund adjustments, `net = gross − commission`. |
+| Timestamps | All instants `DATETIME(6)` (UTC by connection settings); no `TIMESTAMP`/`DATE`/`TIME` columns; `created_at`/`updated_at` are `NOT NULL` with defaults on all tables, append-only logs have `created_at` only. **Added in V11:** a hold must expire after it is created. |
+| Booking constraints | Reference format; 30-minute alignment; `end_at > start_at`; **length 30 min–24 h (V11)**; status set; cancellation timestamp consistency; completion timestamp; policy snapshot ranges; per-driver idempotency; price and commission snapshots by FK; **vehicle owned by the driver (V11)**; one hold, one review, one conversation per booking. Overlap prevention stays transactional (architecture §7.3). |
+
+## 13. Development seed data
+
+`backend/src/main/resources/db/dev-seed/R__dev_seed_data.sql` is a Flyway **repeatable** migration on the extra location `classpath:db/dev-seed`, which only `application-dev.yml` adds. `application-prod.yml` pins `spring.flyway.locations` to `classpath:db/migration`, and the `test` profile uses the default (schema only), so the seed can never reach production or the schema tests. Every statement inserts only rows that are missing (looked up by email, title, registration and so on), so re-running it is harmless and never overwrites data changed through the app. Flyway re-runs it automatically when the file changes. To start a dev database without it, set `SPRING_FLYWAY_LOCATIONS=classpath:db/migration`; to reset, drop and recreate the dev database.
+
+**Temporary development credentials.** These are fictional, for local development only, and must never be used in any deployed environment. Emails use the reserved `.test` domain, so no mail can be delivered to them.
+
+| Account | Email | Password | Roles |
+|---|---|---|---|
+| Administrator | `admin@evshare.test` | `EvShareDev-Admin-2026!` | ADMIN, DRIVER |
+| Driver 1 (Asha) | `driver1@evshare.test` | `EvShareDev-Driver-2026!` | DRIVER |
+| Driver 2 (Rohan) | `driver2@evshare.test` | `EvShareDev-Driver-2026!` | DRIVER |
+| Host 1 (Priya) | `host1@evshare.test` | `EvShareDev-Host-2026!` | DRIVER, HOST |
+| Host 2 (Vikram) | `host2@evshare.test` | `EvShareDev-Host-2026!` | DRIVER, HOST |
+
+Passwords are stored as BCrypt (cost 10, `$2a$` format) hashes. The auth phase must verify with a BCrypt encoder (for example `BCryptPasswordEncoder`, or `DelegatingPasswordEncoder` with BCrypt as the default for un-prefixed hashes). All accounts are `ACTIVE` with verified email and phone (fictional `+9190000000xx` numbers).
+
+| Data | Content |
+|---|---|
+| Host profiles | Both hosts `ACTIVE`, terms accepted, approved `PHONE` verification. Payout holder/bank/last 4 only; no account number (needs the encryption key). |
+| Addresses | 3 fictional charger sites: Indiranagar (Bengaluru), Koregaon Park (Pune), Whitefield (Bengaluru) |
+| Chargers | `DEV Indiranagar driveway Type 2 (7.4 kW)` – host 1, AC, `APPROVED`, published, ₹80/h · `DEV Indiranagar 3.3 kW socket` – host 1, same address, `PENDING_APPROVAL`, ₹50/h · `DEV Koregaon Park DC fast charger (30 kW)` – host 2, DC, `APPROVED`, published, ₹350/h with ₹200 minimum · `DEV Whitefield garage Type 2 (11 kW)` – host 2, `DRAFT`, ₹100/h |
+| Connectors | TYPE_2 (7.4 kW); DOMESTIC_SOCKET (3.3 kW); CCS2 (30 kW) + CHADEMO (25 kW); TYPE_2 (11 kW) |
+| Amenities | 8 links (well lit, CCTV, covered parking, security guard, restroom, food nearby) |
+| Availability | 26 weekly rules (Asia/Kolkata): Indiranagar Type 2 Mon–Fri 18:00–24:00 and Sat–Sun 08:00–22:00; socket daily 09:00–18:00; Koregaon Park daily 06:00–23:00; Whitefield Mon–Fri 08:00–20:00 |
+| Vehicles | Driver 1: Tata Nexon EV (CCS2, Type 2, default). Driver 2: Tata Tiago EV (CCS2, Type 2, domestic socket, default) and Hyundai Kona Electric (CCS2, Type 2). Host 1: MG Comet EV (Type 2), showing a host who also drives. |
+
+No bookings, payments or reviews are seeded: they must be created through the application flows once those modules exist, so that prices and payment verification follow the real rules.
+
+**Clean-database verification (2026-12-06):** on an empty MySQL 8.4.7 database the packaged app with the `dev` profile applied 12 migrations (V1–V11 + seed), and a second start reported "Schema is up to date". With the `prod` profile on another empty database it applied 11 migrations and created no users and no repeatable-migration row. V11 and the seed (run twice) also applied cleanly on MySQL 8.0.46.
