@@ -4,12 +4,11 @@ import com.evshare.common.crypto.DataCipher;
 import com.evshare.common.error.ApiException;
 import com.evshare.common.error.ErrorCode;
 import com.evshare.storage.FileStorage;
+import com.evshare.storage.StoredFiles;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Private, encrypted storage of host verification documents. The content type is detected from
@@ -53,8 +52,7 @@ class VerificationDocuments {
             throw ApiException.invalidField("file", "INVALID_DOCUMENT_FILE", "Upload a PDF, JPEG or PNG file.");
         }
         String key = "private/host-verifications/" + hostProfileId + "/" + UUID.randomUUID() + ".bin";
-        storage.save(key, cipher.encrypt(content, context(key)));
-        onRollback(() -> storage.delete(key));
+        StoredFiles.saveUntilRollback(storage, key, cipher.encrypt(content, context(key)));
         return new Stored(key, contentType);
     }
 
@@ -63,19 +61,7 @@ class VerificationDocuments {
     }
 
     void deleteAfterCommit(String key) {
-        if (key == null) {
-            return;
-        }
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    storage.delete(key);
-                }
-            });
-        } else {
-            storage.delete(key);
-        }
+        StoredFiles.deleteAfterCommit(storage, key);
     }
 
     static String detect(byte[] content) {
@@ -91,19 +77,6 @@ class VerificationDocuments {
 
     private static String context(String key) {
         return "host_verifications:" + key;
-    }
-
-    private static void onRollback(Runnable action) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCompletion(int status) {
-                    if (status != STATUS_COMMITTED) {
-                        action.run();
-                    }
-                }
-            });
-        }
     }
 
     record Stored(String key, String contentType) {

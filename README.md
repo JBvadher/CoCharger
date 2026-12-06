@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility) are implemented in the backend. The frontend has no login or profile pages yet; no charger or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) are implemented in the backend. The frontend has no login or profile pages yet; no charger search or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -54,7 +54,7 @@ Backend settings you may want to change (all optional in development; full list 
 | `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | Requests per client IP per minute on login, register, verification and reset endpoints |
 | `ADMIN_BOOTSTRAP_EMAIL` | empty | At startup, if no admin exists, grants ADMIN to the registered account with this email |
 | `DATA_ENCRYPTION_KEY` | empty in dev (random key per run) | Base64 key of exactly 32 random bytes (AES-256-GCM) for payout account numbers and host verification documents. **Required in prod; keep it safe and backed up: losing it makes that data unreadable.** Set it in dev too if you want uploaded documents to stay readable after a restart. Generate with the same `node -e` command as `JWT_SECRET` |
-| `STORAGE_DIR` | `./data/uploads` (relative to the backend folder) | Private file storage (encrypted verification documents). Use an absolute path in prod, outside any web root, and include it in backups |
+| `STORAGE_DIR` | `./data/uploads` (relative to the backend folder) | File storage (encrypted verification documents, charger listing photos). Use an absolute path in prod, outside any web root, and include it in backups |
 | `HOST_AGREEMENT_VERSION` | `2026-12-01` | Current Host Agreement version hosts must accept before submitting onboarding |
 
 The single root `.env` is read by both the backend (Spring Boot `spring.config.import`) and the frontend dev server (Vite). Real environment variables override it. `.env` is git-ignored; never commit it. `VITE_*` variables are compiled into browser code and must never hold secrets.
@@ -77,7 +77,7 @@ Option B – local MySQL: create the database and user once (edit the password i
 mysql -u root -p < database/create-database.sql
 ```
 
-Tables are created by Flyway migrations when the backend starts (migrations `V1`–`V15`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
+Tables are created by Flyway migrations when the backend starts (migrations `V1`–`V16`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
 
 ### 2. Start the backend (port 8080)
 

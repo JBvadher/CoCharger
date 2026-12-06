@@ -335,8 +335,8 @@ class UserProfileIT {
         assertThat(enabled.raw).doesNotContain("payout");
 
         // Roles are read per request, so the same access token now passes the HOST rule.
-        assertThat(get("/api/v1/host/chargers", a.token).status).as("HOST rule passed, no endpoint yet")
-                .isEqualTo(404);
+        assertThat(get("/api/v1/host/chargers", a.token).status).as("HOST rule passed: own (empty) listings")
+                .isEqualTo(200);
         assertThat(texts(get("/api/v1/users/me/roles", a.token).body.get("roles"))).containsExactly("DRIVER", "HOST");
 
         Res again = post("/api/v1/users/me/host-capability", Map.of("displayName", "Other", "acceptHostTerms", true),

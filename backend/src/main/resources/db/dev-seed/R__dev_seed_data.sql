@@ -92,28 +92,29 @@ SET @site2 = (SELECT id FROM addresses WHERE user_id = @host2 AND label = 'DEV-S
 SET @site3 = (SELECT id FROM addresses WHERE user_id = @host2 AND label = 'DEV-SITE-3');
 
 -- ---------------------------------------------------------------- chargers
--- Covers each workflow state used in development: APPROVED + published (discoverable),
--- PENDING_APPROVAL (admin queue) and DRAFT. Two chargers share host 1's address (BR-CHG-09).
+-- Covers each workflow state used in development: PUBLISHED (discoverable),
+-- SUBMITTED (admin queue) and DRAFT. Two chargers share host 1's address (BR-CHG-09).
 -- Public coordinates are fixed offsets of ~300 m from the exact site (BR-PRIV-02).
-INSERT INTO chargers (host_profile_id, address_id, title, description, charger_type, power_kw, tethered_cable,
-                      parking_type, access_instructions, house_rules, public_latitude, public_longitude,
+INSERT INTO chargers (host_profile_id, address_id, title, description, property_type, charger_type, power_kw,
+                      connector_count, tethered_cable, parking_type, access_instructions, house_rules, public_latitude, public_longitude,
                       status, published, submitted_at, reviewed_by_user_id, reviewed_at)
-SELECT s.hp, s.site, s.title, s.description, s.charger_type, s.power_kw, s.tethered, s.parking, s.access, s.rules,
+SELECT s.hp, s.site, s.title, s.description, IF(s.parking = 'CAR_PARK', 'PARKING_FACILITY', 'HOUSE'),
+       s.charger_type, s.power_kw, IF(s.charger_type = 'DC', 2, 1), s.tethered, s.parking, s.access, s.rules,
        s.plat, s.plng, s.status, s.published, s.submitted_at,
-       IF(s.status = 'APPROVED', @admin, NULL), IF(s.status = 'APPROVED', '2026-01-02 00:00:00.000000', NULL)
+       IF(s.status = 'PUBLISHED', @admin, NULL), IF(s.status = 'PUBLISHED', '2026-01-02 00:00:00.000000', NULL)
   FROM (SELECT @hp1 AS hp, @site1 AS site, 'DEV Indiranagar driveway Type 2 (7.4 kW)' AS title,
                'Wall box on a private driveway. Tethered Type 2 cable.' AS description, 'AC' AS charger_type,
                7.4 AS power_kw, TRUE AS tethered, 'DRIVEWAY' AS parking,
                'Gate code is shared after booking (dev sample).' AS access, 'Please do not block the gate.' AS rules,
-               12.974300 AS plat, 77.639600 AS plng, 'APPROVED' AS status, TRUE AS published,
+               12.974300 AS plat, 77.639600 AS plng, 'PUBLISHED' AS status, TRUE AS published,
                '2026-01-01 12:00:00.000000' AS submitted_at
         UNION ALL SELECT @hp1, @site1, 'DEV Indiranagar 3.3 kW socket',
                'Domestic 15 A socket for portable chargers.', 'AC', 3.3, FALSE, 'DRIVEWAY',
-               'Socket next to the gate (dev sample).', NULL, 12.973900, 77.643700, 'PENDING_APPROVAL', FALSE,
+               'Socket next to the gate (dev sample).', NULL, 12.973900, 77.643700, 'SUBMITTED', FALSE,
                '2026-01-03 12:00:00.000000'
         UNION ALL SELECT @hp2, @site2, 'DEV Koregaon Park DC fast charger (30 kW)',
                'DC fast charger in a covered car park.', 'DC', 30.0, TRUE, 'CAR_PARK',
-               'Bay 4, level -1 (dev sample).', 'Move the car when charging ends.', 18.538400, 73.891500, 'APPROVED',
+               'Bay 4, level -1 (dev sample).', 'Move the car when charging ends.', 18.538400, 73.891500, 'PUBLISHED',
                TRUE, '2026-01-01 12:00:00.000000'
         UNION ALL SELECT @hp2, @site3, 'DEV Whitefield garage Type 2 (11 kW)',
                'Garage charger, still being set up.', 'AC', 11.0, FALSE, 'GARAGE', NULL, NULL,

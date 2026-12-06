@@ -291,8 +291,8 @@ class AuthFlowIT {
         // Roles are read per request: the same token now carries both capabilities.
         Res me = get("/api/v1/me", driver.accessToken);
         assertThat(texts(me.body.get("roles"))).containsExactly("DRIVER", "HOST");
-        assertThat(get("/api/v1/host/chargers", driver.accessToken).status).as("passes ROLE_HOST, no endpoint yet")
-                .isEqualTo(404);
+        Res hostOnly = get("/api/v1/host/chargers", driver.accessToken);
+        assertThat(hostOnly.code()).as("passes ROLE_HOST; no host profile yet").isEqualTo("HOST_NOT_VERIFIED");
         assertThat(get("/api/v1/admin/users", driver.accessToken).status).isEqualTo(403);
         assertThat(get("/api/v1/me", null).status).isEqualTo(401);
     }

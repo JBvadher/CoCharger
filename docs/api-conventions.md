@@ -81,8 +81,8 @@ Illustrative only – the full list is produced per module during implementation
 | `POST /bookings/{ref}/payment`, `POST /bookings/{ref}/payment/verify` | Payment | FR-PAY |
 | `GET /bookings/{ref}/cancellation-preview`, `POST /bookings/{ref}/cancel` | Cancellation | FR-CANC |
 | `GET/PATCH /host/profile`, payout details | Host onboarding (payouts) | FR-HOST-02/04 |
-| `GET/POST /host/chargers`, `PATCH /host/chargers/{id}`, `POST /host/chargers/{id}/submit` | Listings | FR-CHG |
-| `GET /admin/chargers?status=PENDING_APPROVAL`, `POST /admin/chargers/{id}/approve` / `reject` / `suspend` | Approval | FR-APPR |
+| `GET/POST /host/chargers`, `GET/PUT /host/chargers/{id}`, `POST /host/chargers/{id}/submit` / `pause` / `resume` / `archive`, `POST /host/chargers/{id}/photos`, `GET/DELETE /host/chargers/{id}/photos/{photoId}`, `POST …/photos/{photoId}/cover` | Listings (implemented, Prompt 11) | FR-CHG |
+| `GET /admin/chargers?status=SUBMITTED`, `GET/PUT /admin/chargers/{id}`, `POST /admin/chargers/{id}/start-review` / `approve` / `reject` / `suspend` / `reinstate` / `archive` | Approval (implemented as an API, Prompt 11) | FR-APPR |
 | `POST /webhooks/razorpay` | Provider events | FR-PAY-03/04 |
 
 ## 4. HTTP methods and status codes

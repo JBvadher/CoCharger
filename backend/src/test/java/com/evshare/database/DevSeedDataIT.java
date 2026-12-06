@@ -129,14 +129,14 @@ class DevSeedDataIT {
     @Test
     void chargerListingsCoverTheWorkflowAndApprovedOnesAreComplete() {
         assertThat(jdbc.queryForList("SELECT status FROM chargers ORDER BY id", String.class))
-                .containsExactly("APPROVED", "PENDING_APPROVAL", "APPROVED", "DRAFT");
+                .containsExactly("PUBLISHED", "SUBMITTED", "PUBLISHED", "DRAFT");
         // Discoverable (BR-CHG-07) and bookable: approved, published, verified host, price, availability, connector.
         List<Map<String, Object>> discoverable = jdbc.queryForList("""
                 SELECT c.id, p.hourly_rate FROM chargers c
                   JOIN host_profiles h ON h.id = c.host_profile_id AND h.status = 'VERIFIED'
                   JOIN users u ON u.id = h.user_id AND u.status = 'ACTIVE'
                   JOIN charger_pricing p ON p.charger_id = c.id AND p.effective_to IS NULL
-                 WHERE c.status = 'APPROVED' AND c.published = TRUE AND c.deleted_at IS NULL
+                 WHERE c.status = 'PUBLISHED' AND c.published = TRUE
                    AND EXISTS (SELECT 1 FROM availability_rules r WHERE r.charger_id = c.id)
                    AND EXISTS (SELECT 1 FROM charger_connectors k WHERE k.charger_id = c.id)
                  ORDER BY c.id""");

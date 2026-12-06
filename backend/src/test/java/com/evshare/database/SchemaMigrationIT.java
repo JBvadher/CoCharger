@@ -64,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(15);
+        assertThat(history).hasSize(16);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -174,9 +174,10 @@ class SchemaMigrationIT {
                 VALUES (?, 'CHARGER_SITE', '12 MG Road', 'Bengaluru', '560001', 12.975000, 77.605000)""", hostUserId);
         long addressId = lastId();
         jdbc.update("""
-                INSERT INTO chargers (host_profile_id, address_id, title, charger_type, power_kw, parking_type,
-                                      public_latitude, public_longitude, status, published)
-                VALUES (?, ?, 'Driveway Type 2 charger', 'AC', 7.4, 'DRIVEWAY', 12.978100, 77.601900, 'APPROVED', TRUE)""",
+                INSERT INTO chargers (host_profile_id, address_id, title, property_type, charger_type, power_kw,
+                                      parking_type, public_latitude, public_longitude, status, published)
+                VALUES (?, ?, 'Driveway Type 2 charger', 'HOUSE', 'AC', 7.4, 'DRIVEWAY', 12.978100, 77.601900,
+                        'PUBLISHED', TRUE)""",
                 hostProfileId, addressId);
         chargerId = lastId();
         jdbc.update("INSERT INTO charger_connectors (charger_id, connector_type) VALUES (?, 'TYPE_2')", chargerId);
@@ -282,9 +283,28 @@ class SchemaMigrationIT {
     }
 
     @Test
-    void onlyApprovedChargersCanBePublished() {
-        assertRejected("UPDATE chargers SET status = 'PENDING_APPROVAL' WHERE id = " + chargerId);
-        jdbc.update("UPDATE chargers SET status = 'PENDING_APPROVAL', published = FALSE WHERE id = ?", chargerId);
+    void onlyPublishedChargersCanBePublished() {
+        assertRejected("UPDATE chargers SET status = 'SUBMITTED' WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET status = 'APPROVED' WHERE id = " + chargerId);
+        jdbc.update("UPDATE chargers SET status = 'PAUSED', published = FALSE WHERE id = ?", chargerId);
+        assertRejected("UPDATE chargers SET published = TRUE WHERE id = " + chargerId);
+    }
+
+    @Test
+    void chargerListingWorkflowConstraints() {
+        // V16: drafts may be incomplete; every other status (except ARCHIVED) needs the listing details.
+        jdbc.update("INSERT INTO chargers (host_profile_id, title, status, published) VALUES (?, 'Draft only', 'DRAFT', FALSE)",
+                hostProfileId);
+        long draftId = lastId();
+        assertRejected("UPDATE chargers SET status = 'SUBMITTED' WHERE id = " + draftId);
+        assertRejected("UPDATE chargers SET status = 'ARCHIVED' WHERE id = " + draftId);
+        jdbc.update("UPDATE chargers SET status = 'ARCHIVED', archived_at = NOW(6) WHERE id = ?", draftId);
+        assertRejected("UPDATE chargers SET status = 'PENDING_APPROVAL', published = FALSE WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET status = 'SUSPENDED', published = FALSE WHERE id = " + chargerId);
+        jdbc.update("UPDATE chargers SET status = 'SUSPENDED', published = FALSE, suspension_reason = 'x' WHERE id = ?",
+                chargerId);
+        assertRejected("UPDATE chargers SET property_type = 'CASTLE' WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET connector_count = 0 WHERE id = " + chargerId);
     }
 
     @Test

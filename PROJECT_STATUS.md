@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2026-12-06 (Prompt 10)_
+_Last updated: 2026-12-06 (Prompt 11)_
 
 ## Current phase
 
-**Charger host onboarding (Prompt 10, backend): complete.** On top of Prompts 7–9 (auth, users, profile, addresses, vehicles): an existing driver becomes a host on the same account, chooses individual or business hosting, fills the host profile, business/address details, identity and business documents, payout account and Host Agreement, sees onboarding progress, and submits for verification; admins review through an API (queue, details, audited document download, start review, verify, reject, suspend, reinstate). Host statuses DRAFT, SUBMITTED, UNDER_REVIEW, VERIFIED, REJECTED, SUSPENDED. Sensitive data is encrypted at rest and minimised. Implemented and tested against MySQL. The frontend still has no login, profile, vehicle or host pages (the frontend auth prompt below is next). No charger or booking modules.
+**Charger listing management (Prompt 11, backend): complete.** On top of Prompts 7–10 (auth, users, profile, addresses, vehicles, host onboarding): a VERIFIED host creates charger listings (saved as drafts), completes them (name, description, property type, address with PIN code and coordinates, charger type, connector types, power, manufacturer, model, number of connectors, parking details, amenities, hourly pricing, photos), submits them for approval, publishes, pauses, resumes and archives them; admins moderate them through an API (queue, review, approve, reject, suspend, reinstate, edit, archive). Listing statuses DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PUBLISHED, PAUSED, SUSPENDED, ARCHIVED. Implemented and tested against MySQL. Still no frontend pages (the frontend auth prompt is pending), no availability, search or booking modules, and no public listing endpoint, so nothing is publicly discoverable yet.
 
 ## Completed prompts
 
@@ -360,6 +360,59 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 11 – Charger listing management (2026-12-06)
+
+**Scope:** host charger listing management: create, update, save as draft, submit for approval, view own listings and details, pause, resume an approved listing, archive; fields name, description, property type, address, city, state, PIN code, country, latitude, longitude, charger type, connector type, power kW, manufacturer, model, number of connectors, parking details, amenities, pricing configuration, photos; statuses DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PUBLISHED, PAUSED, SUSPENDED, ARCHIVED; only the owner or an admin may modify a listing; unapproved chargers never discoverable; image metadata and upload storage abstraction; tests. Built on branch `claude/project-thread-55jjst` (Prompt 10), extending the V3 charger tables and reusing the storage abstraction, connector reference list and host status.
+
+**Decisions (made without asking, per the user's instruction)**
+- Workflow: DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED; the host then publishes (APPROVED → PUBLISHED) and pauses/resumes (PUBLISHED ⇄ PAUSED) with one `resume` endpoint for both "publish" and "resume"; admin SUSPENDED → APPROVED; ARCHIVED is final. A material edit (address, coordinates, charger type, connectors, power) of an APPROVED/PUBLISHED/PAUSED listing goes back to SUBMITTED (BR-CHG-05). BR-CHG-01/02/07, FR-CHG-06, FR-APPR-01 and the lifecycle diagram were updated accordingly.
+- `published` is kept and mirrors `status = PUBLISHED` (database check), so existing indexes and later discovery queries keep working.
+- Drafts may be incomplete: the listing columns became nullable; a check requires them in every status except DRAFT/ARCHIVED. Only `name` is required to save.
+- Each listing owns a private CHARGER_SITE address row (address module API `AddressDirectory.saveChargerSite`); India only (6-digit PIN). Public coordinates are offset 200–500 m in a random direction and kept until the exact coordinates change.
+- "Connector type" accepts several types per charger (existing `charger_connectors`), validated against the charger's AC/DC type with the existing connector reference data; `numberOfConnectors` (new `connector_count`) must cover every type. AC 0.1–43 kW, DC 5–350 kW.
+- Pricing: hourly rate + optional minimum in INR (time-based only). Draft prices are corrected in place; later changes close the current `charger_pricing` row and add a new one.
+- Photos: JPEG/PNG only, decoded and re-encoded as JPEG (≤ 1920 px, quality 0.85) so EXIF/GPS and any other metadata are dropped; ≥ 400 × 300 px, ≤ 50 MP, ≤ 5 MB, max 10 per listing; stored unencrypted (they are meant to become public) under `charger-photos/{chargerId}/` in the existing `FileStorage`; served only to the owner and admins for now.
+- Only VERIFIED hosts create, edit, submit and publish; a SUSPENDED host may still pause or archive. Listing limit per host = setting `host.max_chargers` (20), archived listings excluded. Archive blocked while unpaid/confirmed/running bookings have not ended.
+- Admin moderation is API only (no UI), audited, and admins cannot moderate their own listings. Weekly availability is not a submission requirement yet (availability module comes later).
+
+**Implemented**
+1. **Migration V16** (extends V3 `chargers`): status values and data mapping (`PENDING_APPROVAL` → `SUBMITTED`, `APPROVED`+published → `PUBLISHED`, `APPROVED` unpublished → `PAUSED`, `DELETED` → `ARCHIVED`), `deleted_at` → `archived_at`, nullable draft fields, new `property_type`, `manufacturer`, `model`, `connector_count`, `parking_details`, `suspension_reason`, 8 check constraints (3 replaced). Dev seed updated (2 PUBLISHED, 1 SUBMITTED, 1 DRAFT).
+2. **Host API** `/api/v1/host/chargers` (HOST role): list (status filter, paging), create (draft), get, replace, submit (`422 CHARGER_LISTING_INCOMPLETE` with `details.missingFields`), resume (publish), pause, archive, photo upload / view / set cover / delete. Another host's listing → 404. Host row then listing row are locked (`SELECT … FOR UPDATE`) for every change.
+3. **Admin API** `/api/v1/admin/chargers` (ADMIN role): queue (default SUBMITTED + UNDER_REVIEW), detail, photo, edit, start-review, approve, reject, suspend, reinstate, archive; audit actions `CHARGER_UPDATED`, `CHARGER_REVIEW_STARTED`, `CHARGER_APPROVED`, `CHARGER_REJECTED`, `CHARGER_SUSPENDED`, `CHARGER_REINSTATED`, `CHARGER_ARCHIVED`.
+4. **Public** `GET /api/v1/public/amenities`.
+5. **Storage**: new `storage/StoredFiles` (save-until-rollback, delete-after-commit) shared by charger photos and host verification documents (refactored, behaviour unchanged); `charger_images` holds key, type, width, height, size, order, cover.
+6. **Cross-module APIs**: `host/HostDirectory` (host status by user/id, host row lock), `AddressDirectory` charger-site save/find/delete.
+7. **Errors**: `HOST_NOT_VERIFIED` 403, `CHARGER_LISTING_LOCKED` 409, `CHARGER_STATUS_CONFLICT` 409, `CHARGER_LISTING_INCOMPLETE` 422, `CHARGER_LIMIT_REACHED` 422, `CHARGER_PHOTO_LIMIT_REACHED` 422, `CHARGER_PHOTO_REQUIRED` 422, `CHARGER_HAS_ACTIVE_BOOKINGS` 409; field codes `ADDRESS_INCOMPLETE`, `CONNECTOR_NOT_SUPPORTED`, `INVALID_POWER`, `TOO_FEW_CONNECTORS`, `INVALID_AMENITY`, `INVALID_IMAGE_FILE`, `IMAGE_TOO_SMALL`, `IMAGE_TOO_LARGE`.
+
+**Files created**
+- `backend/src/main/resources/db/migration/V16__charger_listing_management.sql`
+- `backend/src/main/java/com/evshare/charger/`: `Charger`, `ChargerStatus`, `ChargerType`, `PropertyType`, `ParkingType`, `ChargerRepository`, `ChargerImage`, `ChargerImageRepository`, `ChargerPricing`, `ChargerPricingRepository`, `Amenity`, `AmenityRepository`, `AmenityResponse`, `AmenityController`, `ChargerListingRequest`, `ListingValues`, `ChargerListingResponse`, `ChargerListingSummary`, `ChargerViews`, `ChargerListingService`, `ChargerReviewService`, `ChargerPhotos`, `ChargerPhotoResponses`, `ChargerProperties`, `PublicLocation`, `HostChargerController`, `AdminChargerController`
+- `backend/src/main/java/com/evshare/host/HostDirectory.java`, `backend/src/main/java/com/evshare/storage/StoredFiles.java`
+- Tests: `charger/ChargerListingServiceTest`, `charger/ChargerPhotosTest`, `charger/PublicLocationTest`, `charger/TestImages`, `charger/ChargerListingIT`
+
+**Files modified**
+- `address/AddressDirectory.java`, `common/error/ErrorCode.java`, `host/VerificationDocuments.java` (uses `StoredFiles`), `application.yml` (`app.charger.*`), `db/dev-seed/R__dev_seed_data.sql`
+- Tests: `database/SchemaMigrationIT` (16 migrations, new V16 constraint test, base graph PUBLISHED), `database/DevSeedDataIT`, `EvShareApplicationIT`, `auth/AuthFlowIT`, `user/UserProfileIT` (host listing endpoint now exists)
+- Docs: `README.md`, `.env.example` (STORAGE_DIR comment), `project_details.md`, `PROJECT_STATUS.md`, `database/README.md`, `docs/database-design.md`, `docs/api-conventions.md`, `docs/business-rules.md`, `docs/business-requirements.md`, `docs/user-journeys.md`
+
+**Dependencies added/changed:** none (JDK `javax.imageio` / `java.awt` for photos). Frontend not changed.
+
+**Database changes:** V16 as above; totals 38 tables, 72 FKs, 117 checks, 154 indexes (MySQL 8.4, `information_schema`). Data mapping verified by applying V1–V15 and the previous seed to MySQL 8.4, pausing one listing and deleting another, then V16: rows became PUBLISHED, SUBMITTED, PAUSED, ARCHIVED with property types and connector counts filled.
+
+**Tests executed (actual results)**
+- `./mvnw verify` (full suite, Linux, Docker + MySQL 8.4 Testcontainers): unit/slice **228/228 passed** (new: ChargerListingServiceTest 12, ChargerPhotosTest 5, PublicLocationTest 51 incl. 50 repetitions); integration **84/84 passed** (new: ChargerListingIT 3; SchemaMigrationIT 30, DevSeedDataIT 7, UserProfileIT 12, AuthFlowIT 14, VehicleIT 6, HostOnboardingIT 3, ProdProfileIT 3, EvShareApplicationIT 6).
+- The first targeted IT run failed at startup (Hibernate expected `INT` for `connector_count`, V16 had `SMALLINT`); fixed in V16 before commit and re-run.
+- ChargerListingIT covers: driver 403, unverified host `HOST_NOT_VERIFIED`, draft with name only and missing fields, early submit 422, partial address / wrong connector / bad PIN 400, complete draft (address, public location 200–500 m away, INR price, amenities), in-place draft price edit, non-image 400, PNG with hidden text re-encoded without it (bytes on disk checked), photo download, cover switch, other host 404 on view/edit/archive/photo, anonymous 401, host on admin API 403, submit and lock, admin queue, approve-before-review 409, review + approve with audit rows, `published` false until the host publishes, publish/pause/resume, non-material edit keeps PUBLISHED with 2 price rows, last-photo deletion 422, material edit back to SUBMITTED and unpublished, archive (final, list filter); reject with reason and resubmission, suspend (resume/edit blocked), reinstate to APPROVED, audited admin edit, admin photo view, admin cannot moderate own listing, admin archive, unknown id 404; listing limit from settings (archived not counted), 10-photo limit, public amenities.
+- Frontend not touched; not re-run. Verified on Linux only.
+
+**Known limitations**
+- No frontend pages; no admin UI.
+- No weekly availability or blocked periods yet, so submission does not require an availability window (FR-CHG-06 check is added with the availability module).
+- No public discovery/detail endpoints yet; when built they must show only PUBLISHED listings of VERIFIED hosts with ACTIVE accounts (BR-CHG-07) and only public fields (BR-PRIV-02). Suspending a host does not change listing statuses; discovery must filter by host status.
+- Photo EXIF orientation is not applied, so a rotated phone photo can appear sideways; WebP is not accepted.
+- No notifications on submission/decisions (notification module).
+- An admin edit counts toward the same rules as a host edit (a material admin edit also sends the listing back to review).
+
 ### Prompt 10 – Charger host onboarding (2026-12-06)
 
 **Scope:** become a host (existing driver, no second account), individual/business host type, host profile, business/address details, verification information with secure handling and data minimisation, verification status tracking, Host Agreement acceptance, onboarding progress; statuses DRAFT, SUBMITTED, UNDER_REVIEW, VERIFIED, REJECTED, SUSPENDED; admin review APIs only as far as the workflow needs (no admin UI); tests and docs. Built on branch `claude/project-thread-i895ad` (Prompt 9), integrating the Prompt 8 endpoint `POST /api/v1/users/me/host-capability` instead of duplicating it.
@@ -416,9 +469,16 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend pages for auth, profile, vehicles and host onboarding are not built yet.
+- Frontend pages for auth, profile, vehicles, host onboarding and charger listings are not built yet.
+- Charger availability, public discovery/search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
+
+The frontend authentication prompt below (written after Prompt 10) is still pending. Because submission will need weekly availability (FR-CHG-06) and listings are now in place, the recommended next backend prompt is charger availability; run the frontend auth prompt before or after it.
+
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-AVL, BR-CHG-04) and docs/database-design.md (`availability_rules`, `charger_blocked_periods`). Implement host availability management for charger listings (backend): weekly availability windows per charger in the charger's local time zone (30-minute steps, `24:00` end, no overlapping windows per day, replace-all PUT `/api/v1/host/chargers/{id}/availability-windows`), blocked periods (create/list/delete, UTC instants, not in the past), require ≥ 1 window to submit a listing (add `availability` to `missingFields`), and a read-only availability view for admins. Only the listing owner or an admin may change availability; editing is allowed in the same statuses as listing edits and is non-material. Add unit tests and a MySQL integration test, update docs and PROJECT_STATUS.md, and commit.
+
+Pending frontend prompt:
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§2, §5, §12) and docs/api-conventions.md (§8). Phase 4b: frontend authentication only, using the existing backend endpoints (`/api/v1/auth/*`, `/api/v1/me`). Implement in `frontend/src/features/auth/`: typed API functions and DTO types, an `AuthProvider`/`useAuth` context that keeps the access token in memory only, restores the session on page load with `POST /auth/refresh`, refreshes once on `401 TOKEN_EXPIRED` and retries (single-flight, so parallel requests share one refresh), and logs out on refresh failure; pages Login, Register (with terms checkbox), Verify email (reads the token from the URL fragment `#token=`), Resend verification, Forgot password, Reset password (fragment token), Change password; route guards `RequireAuth` and `RequireRole` (ADMIN, HOST) and a header showing the signed-in account with Logout. Show backend error codes (`INVALID_CREDENTIALS`, `LOGIN_LOCKED` with retry time, `EMAIL_ALREADY_REGISTERED`, `PASSWORD_POLICY`, `INVALID_OR_EXPIRED_TOKEN`, `RATE_LIMITED`) as friendly messages. Requests must use `credentials: 'same-origin'`. No profile, host or charger features. Add React Testing Library tests for the context (refresh on load, single-flight refresh, logout) and each page's success and error states; run `npm test`, `npm run typecheck`, `npm run build`, and a manual end-to-end check against the dev backend with the seeded accounts. Update README.md, project_details.md and PROJECT_STATUS.md and commit.

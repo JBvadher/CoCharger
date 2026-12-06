@@ -92,7 +92,7 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 5. **Rules & amenities:** house rules, amenities checklist.
 6. **Pricing:** hourly rate, optional minimum price. Preview shows example totals and the Host's estimated net after commission (e.g. "2 h booking: Driver pays ₹160.00, you earn ₹140.80"). [FR-CHG-04, BR-PAY-02, BR-EARN-01]
 7. **Availability:** weekly schedule and optional blocked dates. [FR-AVL-01/02]
-8. **Review & submit** → status `PENDING_APPROVAL`; Host sees "Under review" and gets an email. [FR-CHG-06]
+8. **Review & submit** → status `SUBMITTED` (admin moves it to `UNDER_REVIEW`); Host sees "Under review" and gets an email. [FR-CHG-06]
 
 **Alternative / error flows**
 - A1 Missing mandatory field/photo/availability → submit disabled; backend returns field errors if called. [BR-CHG-04]
@@ -280,10 +280,10 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 ## Charger lifecycle
 
 ```
-DRAFT → PENDING_APPROVAL → APPROVED (published ↔ unpublished by Host)
-             ▲    │            │  ▲
-             │    ▼            ▼  │
-           (edit) REJECTED   SUSPENDED (Admin)
-APPROVED --material edit--> PENDING_APPROVAL
-Any (no future bookings) → DELETED (soft)
+DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED → PUBLISHED ⇄ PAUSED   (Host publishes / pauses / resumes)
+            ▲            │              │          │         │
+            │            ▼              └──────────┴─────────┴──→ SUSPENDED (Admin) → APPROVED
+          (edit)      REJECTED
+APPROVED / PUBLISHED / PAUSED --material edit--> SUBMITTED
+Any (no active bookings) → ARCHIVED (final)
 ```

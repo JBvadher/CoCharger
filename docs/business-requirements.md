@@ -144,7 +144,7 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 | FR-CHG-03 | Location: full address (line 1, line 2, city, state/region, postal code, country) and latitude/longitude. Host confirms the pin on a map. | M | Coordinates in valid range; exact address is private (BR-PRIV-*). |
 | FR-CHG-04 | Pricing: hourly rate and optional minimum booking price in the platform currency. | M | Hourly rate 0.01–100000.00 with 2 decimals; stored as DECIMAL; BR-PAY-01. |
 | FR-CHG-05 | Photos: 1 to 8 images, JPEG/PNG/WebP, ≤ 5 MB each. At least 1 photo required to submit. | M | File type validated by content, not only extension; stored outside the web root; EXIF location stripped. |
-| FR-CHG-06 | A Host can submit a draft for approval. | M | Requires all mandatory fields, ≥ 1 photo and ≥ 1 availability window; status → `PENDING_APPROVAL`. |
+| FR-CHG-06 | A Host can submit a draft for approval. | M | Requires all mandatory fields, ≥ 1 photo and ≥ 1 availability window (availability check added with the availability module); status → `SUBMITTED`. |
 | FR-CHG-07 | A Host can edit a listing. Edits to material fields of an approved listing require re-approval (BR-CHG-05). | M | Non-material edits apply immediately. |
 | FR-CHG-08 | A Host can unpublish (pause) and republish an approved listing. | M | Unpublished listings are not discoverable; existing confirmed bookings are not affected. |
 | FR-CHG-09 | A Host can delete a listing that has no future active bookings. | M | Soft delete; historical bookings and reviews remain. |
@@ -154,7 +154,7 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| FR-APPR-01 | Admin sees a queue of `PENDING_APPROVAL` chargers, oldest first. | M | Paginated; shows host, location, submission time. |
+| FR-APPR-01 | Admin sees a queue of `SUBMITTED` / `UNDER_REVIEW` chargers, oldest first. | M | Paginated; shows host, location, submission time. |
 | FR-APPR-02 | Admin can view the full listing including private address and photos. | M | – |
 | FR-APPR-03 | Admin can approve a listing. | M | Status → `APPROVED`, `published = true`; Host notified by email; audit log entry. |
 | FR-APPR-04 | Admin can reject a listing with a mandatory reason (10–1000 chars). | M | Status → `REJECTED`; Host notified with reason; Host can edit and resubmit. |

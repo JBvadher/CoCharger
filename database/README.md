@@ -8,7 +8,7 @@ EVShare uses **MySQL 8+** (InnoDB, `utf8mb4`, UTC, `READ COMMITTED`). See `docs/
 | `create-database.sql` | One-time database + user creation for a locally installed MySQL |
 | `../backend/src/main/resources/db/migration/` | Flyway migrations: the **only** place schema changes are made. Applied automatically at backend startup. |
 
-The schema (38 tables, migrations `V1`–`V15`; V12 adds the authentication tables, V13 the profile city column, V14 the vehicle management columns, V15 the host onboarding columns) is described in [docs/database-design.md](../docs/database-design.md) with an ER diagram. Migrations are additive only; never edit one that has been applied, add a new `V<n>__description.sql` instead. Hibernate runs with `ddl-auto: validate`, so it never changes the schema itself.
+The schema (38 tables, migrations `V1`–`V16`; V12 adds the authentication tables, V13 the profile city column, V14 the vehicle management columns, V15 the host onboarding columns, V16 the charger listing workflow and fields) is described in [docs/database-design.md](../docs/database-design.md) with an ER diagram. Migrations are additive only; never edit one that has been applied, add a new `V<n>__description.sql` instead. Hibernate runs with `ddl-auto: validate`, so it never changes the schema itself.
 
 ## Option A – Docker (any OS with Docker Desktop / Docker Engine)
 

@@ -28,13 +28,13 @@ Values marked **(setting)** are platform settings an Admin can change (FR-ADM-08
 
 | ID | Rule |
 |---|---|
-| BR-CHG-01 | Charger statuses: `DRAFT` → `PENDING_APPROVAL` → `APPROVED` or `REJECTED`; `REJECTED` → (edit) → `PENDING_APPROVAL`; `APPROVED` → `SUSPENDED` (Admin) → `APPROVED`; any non-deleted → `DELETED` (soft, Host or Admin, only with no future active bookings). |
-| BR-CHG-02 | `published` is a separate Host-controlled flag on `APPROVED` chargers (pause/unpause). Approval sets `published = true`. |
+| BR-CHG-01 | Charger statuses (changed in Prompt 11): `DRAFT` → `SUBMITTED` → `UNDER_REVIEW` → `APPROVED` or `REJECTED`; `REJECTED` → (edit) → `SUBMITTED`; `APPROVED` → `PUBLISHED` ⇄ `PAUSED` (Host); `APPROVED`/`PUBLISHED`/`PAUSED` → `SUSPENDED` (Admin) → `APPROVED`; any → `ARCHIVED` (final, Host or Admin, only with no active bookings that have not ended). |
+| BR-CHG-02 | After approval the Host publishes the listing (`APPROVED` → `PUBLISHED`) and may pause and resume it (`PUBLISHED` ⇄ `PAUSED`). The `published` column mirrors `status = PUBLISHED`. |
 | BR-CHG-03 | Connector types (MVP enumeration): `TYPE_1`, `TYPE_2`, `CCS1`, `CCS2`, `CHADEMO`, `GB_T`, `NACS`, `DOMESTIC_SOCKET`. Charger type: `AC` or `DC`. |
 | BR-CHG-04 | Submission requires: all mandatory fields, ≥ 1 photo, ≥ 1 weekly availability window, hourly rate set, Host onboarding complete. |
-| BR-CHG-05 | **Material fields**: address, coordinates, connector types, charger type, power kW. Editing any of these on an `APPROVED` charger sets status `PENDING_APPROVAL` and hides it from discovery until re-approved. Existing confirmed bookings stay valid. All other fields (title, description, photos, price, rules, amenities, availability) apply immediately. |
+| BR-CHG-05 | **Material fields**: address, coordinates, connector types, charger type, power kW. Editing any of these on an `APPROVED`, `PUBLISHED` or `PAUSED` charger sets status `SUBMITTED` and hides it from discovery until re-approved. Existing confirmed bookings stay valid. All other fields (title, description, photos, price, rules, amenities, availability) apply immediately. |
 | BR-CHG-06 | Price changes apply only to bookings created after the change. |
-| BR-CHG-07 | **Discoverable** = status `APPROVED` AND `published = true` AND Host account `ACTIVE` AND Host capability not suspended AND not deleted. Only discoverable chargers appear in search, details pages and can be booked. |
+| BR-CHG-07 | **Discoverable** = status `PUBLISHED` AND Host account `ACTIVE` AND Host capability not suspended AND not deleted. Only discoverable chargers appear in search, details pages and can be booked. |
 | BR-CHG-08 | A Host may own up to 20 chargers (setting). |
 | BR-CHG-09 | Two chargers of the same Host may share an address (e.g. two units on one driveway); each is booked independently. |
 

@@ -167,3 +167,8 @@ app:
   host:
     agreement-version: ${HOST_AGREEMENT_VERSION:2026-12-01}
     max-document-bytes: 5242880
+  # Charger listing photos (re-encoded JPEG without metadata, stored under STORAGE_DIR).
+  charger:
+    max-photo-bytes: 5242880
+    max-photos: 10
+    photo-max-edge-px: 1920
