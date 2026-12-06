@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.evshare.common.config.ClockConfig;
 import com.evshare.common.web.RequestIdFilter;
-import com.evshare.security.SecurityConfig;
+import com.evshare.security.WebSecurityTestConfig;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @WebMvcTest(controllers = GlobalExceptionHandlerTest.TestController.class)
 @Import({GlobalExceptionHandlerTest.TestController.class, GlobalExceptionHandler.class, ErrorResponseFactory.class,
-        ClockConfig.class, SecurityConfig.class, RequestIdFilter.class})
+        ClockConfig.class, WebSecurityTestConfig.class, RequestIdFilter.class})
 class GlobalExceptionHandlerTest {
 
     @Autowired

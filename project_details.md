@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema; **no business modules (Java entities, services, APIs) are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) and **authentication and authorization (Prompt 7, backend only)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. The only business modules implemented are `auth` and the account part of `user`; the frontend has no login pages yet. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -21,8 +21,8 @@ EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting 
 - **Frontend:** React 19 + TypeScript + Vite 8, `react-router`, Leaflet, plain CSS (tokens + CSS Modules), typed `fetch` client, Vitest + React Testing Library. Host and Admin areas lazy-loaded.
 - **Backend:** Java 21, Spring Boot 4.1.x (Maven Wrapper). Package-by-module under `com.evshare`: `common`, `security`, `auth`, `user`, `host`, `charger`, `search`, `booking`, `payment`, `earnings`, `review`, `notification`, `storage`, `geo`, `admin`. Each module: controller → service → package-private repository.
 - **Database:** MySQL 8 InnoDB, utf8mb4, `READ COMMITTED`, UTC `DATETIME(6)`, money `DECIMAL(12,2)`, Flyway migrations, Hibernate `validate`.
-- **Authentication:** BCrypt; 15-min JWT access token (in memory in SPA) + rotating opaque refresh token in `HttpOnly; SameSite=Strict` cookie; `token_version` for instant revocation.
-- **Authorization:** computed authorities `ROLE_DRIVER` / `ROLE_HOST` / `ROLE_ADMIN`; URL rules + service capability checks + owner-scoped queries (404 on foreign resources); separate DTOs for private fields.
+- **Authentication (implemented, §8):** BCrypt cost 12; 15-min HS256 JWT access token (in memory in SPA) + rotating opaque refresh token in `HttpOnly; Secure; SameSite=Strict` cookie, one `auth_sessions` row per login; `token_version` and session revocation take effect on the next request.
+- **Authorization:** authorities `ROLE_DRIVER` / `ROLE_HOST` / `ROLE_ADMIN` from `user_roles`, loaded per request (one account can hold several); URL rules (implemented) + service capability checks + owner-scoped queries (404 on foreign resources); separate DTOs for private fields.
 - **Booking concurrency:** `SELECT … FOR UPDATE` on the charger row (after the driver row) inside a `READ COMMITTED` transaction, overlap re-check, insert; unexpired holds counted in the overlap query; `Idempotency-Key` unique per driver.
 - **Payment:** `PaymentGateway` interface, Razorpay adapter (decided, AD-08), `fake` gateway for dev/test; confirmation only by verified signature/server-side fetch or signed webhook; idempotent `webhook_events`; reconciliation job.
 - **Images:** local `STORAGE_DIR` behind `FileStorage`; decoded, resized and re-encoded to JPEG (EXIF stripped); served via the API.
@@ -52,13 +52,23 @@ CoCharger/
 │       │   │                                           #   ErrorResponseFactory, GlobalExceptionHandler
 │       │   ├── common/web/RequestIdFilter.java         # X-Request-Id header + MDC + access log line
 │       │   ├── common/web/CorsConfig.java              # CORS allow-list from CORS_ALLOWED_ORIGINS
-│       │   └── security/SecurityConfig.java            # stateless; health + API docs public, CORS
+│       │   ├── common/config/SchedulingConfig.java     # @Scheduled jobs (off in the test profile)
+│       │   ├── common/audit/AuditLogService.java       # admin_audit_logs writer
+│       │   ├── security/                               # SecurityConfig (URL rules, JWT resource server,
+│       │   │                                           #   BCrypt), CurrentUser, SecurityErrorHandlers,
+│       │   │                                           #   AccessTokenAuthenticator, ApiAuthenticationException
+│       │   ├── user/                                   # User, Role, UserRole, UserProfile entities,
+│       │   │                                           #   UserAccountService (accounts, roles, status)
+│       │   └── auth/                                   # controllers, DTOs, AuthService, AuthSessionService,
+│       │                                               #   EmailVerification/PasswordReset/AccountStatus
+│       │                                               #   services, JWT config, refresh cookie, Origin check,
+│       │                                               #   rate limiter, admin bootstrap, token cleanup job
 │       ├── main/resources/
 │       │   ├── application.yml, application-dev.yml, application-test.yml, application-prod.yml
-│       │   ├── db/migration/                           # Flyway V1–V11: schema, reference data, integrity fixes
+│       │   ├── db/migration/                           # Flyway V1–V12: schema, reference data, integrity fixes, auth tables
 │       │   └── db/dev-seed/                            # R__dev_seed_data.sql (dev profile only)
 │       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
-│                                                       #   (EvShareApplicationIT, ProdProfileIT,
+│                                                       #   (EvShareApplicationIT, ProdProfileIT, auth/AuthFlowIT,
 │                                                       #    database/SchemaMigrationIT, DevSeedDataIT)
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
@@ -94,6 +104,7 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
   | `test` | `db/migration` | on | root WARN | datasource from Testcontainers |
   | `prod` | `db/migration` only | off (`OPENAPI_ENABLED=true` to turn on) | JSON lines (`LOG_FORMAT`, default `logstash`) | `DB_URL`/`DB_USERNAME`/`DB_PASSWORD` required (no defaults); `server.forward-headers-strategy: native` for Nginx |
 - `AppProperties` (`app.*`) is a validated `@ConfigurationProperties` record: base URL, ISO 4217 currency, IANA default time zone, CORS origins (exact `scheme://host[:port]`, no wildcard). Invalid values stop startup.
+- `AuthProperties` (`app.auth.*`): `JWT_SECRET` (base64, ≥ 32 bytes; required in prod, dev/test generate a random key per run when empty), `ACCESS_TOKEN_TTL_MINUTES` (15), `REFRESH_TOKEN_TTL_DAYS` (14), `AUTH_COOKIE_SECURE` (true; dev default false for plain-HTTP localhost; always true in prod), `AUTH_RATE_LIMIT_PER_MINUTE` (10), `AUTH_LOG_TOKEN_LINKS` (dev only, default true there; forced false in prod), `ADMIN_BOOTSTRAP_EMAIL`, `TERMS_VERSION` / `PRIVACY_VERSION`; fixed: verification links 24 h, reset links 30 min, max 5 emails per hour per account. Login lockout values come from `system_settings` (`auth.max_failed_logins` 5, `auth.lockout_minutes` 15). `SCHEDULING_ENABLED` (default true; false in the test profile).
 - Datasource: Hikari pool `evshare-db` (`DB_POOL_MAX_SIZE` 10, `DB_POOL_MIN_IDLE` 2, `DB_CONNECTION_TIMEOUT_MS` 10000, max lifetime 30 min), `READ_COMMITTED`. JPA: Hibernate `ddl-auto: validate`, `open-in-view: false`, `show-sql: false`, JDBC time zone UTC, batch size 50 with ordered inserts/updates. Flyway: `validate-on-migrate`, `clean-disabled`, no baseline, no out-of-order. The app does not start without a reachable, migrated MySQL.
 - JSON: Jackson 3, UTC, `NON_NULL` inclusion (optional fields omitted).
 - Server: graceful shutdown; Spring's error page/stack traces/messages never exposed (the API error body is used instead).
@@ -104,7 +115,7 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 
 ## 4. Database schema (implemented)
 
-The initial MySQL schema is implemented as Flyway migrations `V1`–`V11` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). No JPA entities exist yet; each module maps its tables when it is implemented (Hibernate `validate`).
+The MySQL schema is implemented as Flyway migrations `V1`–`V12` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). JPA entities exist only for the auth tables and the account tables `users`, `roles`, `user_roles`, `user_profiles` (name only); each module maps its tables when it is implemented (Hibernate `validate`).
 
 | Group (migration) | Tables |
 |---|---|
@@ -118,12 +129,13 @@ The initial MySQL schema is implemented as Flyway migrations `V1`–`V11` in `ba
 | Engagement (V8) | `reviews` (one per booking), `conversations`, `messages`, `notifications` (outbox + in-app) |
 | Admin (V9) | `admin_audit_logs` (append-only) |
 | Seed (V10) | roles, 8 connector types, 10 amenities, global 12% commission rule, platform settings |
+| Authentication (V12) | `auth_sessions` (one per login, revocation reason), `refresh_tokens` (SHA-256 hashes, rotation `used_at`), `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` |
 | Integrity (V11) | composite FKs: booking vehicle owned by the driver, payments/refunds/earnings in the booking currency, payment earnings tied to the payment's booking; booking length 30 min–24 h; hold expiry after creation |
 | Dev seed (`db/dev-seed`, dev profile only) | 1 admin, 2 drivers, 2 hosts (temporary passwords in docs/database-design.md §13 and database/README.md), 4 vehicles, 4 chargers (2 approved + published, 1 pending, 1 draft) with connectors, amenities, prices and 26 availability rules |
 
-Key properties: 33 InnoDB `utf8mb4_0900_ai_ci` tables, 65 foreign keys, 91 CHECK constraints; UTC `DATETIME(6)`; money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`; `created_at`/`updated_at` everywhere except the two append-only logs; soft deletion for users, chargers, vehicles, addresses, messages (reviews hidden); financial rows never cascade-deleted; partial unique rules (one default vehicle, one current price, one current commission rule per scope, one cover image) via generated columns; booking overlap prevention stays the charger-row lock (architecture §7.3) with the overlap query reading `booking_holds`.
+Key properties: 38 InnoDB `utf8mb4_0900_ai_ci` tables, 70 foreign keys, 100 CHECK constraints; UTC `DATETIME(6)`; money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`; `created_at`/`updated_at` everywhere except the three append-only tables (`booking_status_history`, `admin_audit_logs`, `terms_acceptances`); soft deletion for users, chargers, vehicles, addresses, messages (reviews hidden); financial rows never cascade-deleted; partial unique rules (one default vehicle, one current price, one current commission rule per scope, one cover image) via generated columns; booking overlap prevention stays the charger-row lock (architecture §7.3) with the overlap query reading `booking_holds`.
 
-Deferred to their own phases: `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` (auth), `payment_webhook_events` (payments), `issues`, `review_reports`.
+Deferred to their own phases: `payment_webhook_events` (payments), `issues`, `review_reports`.
 
 ## 5. API endpoints
 
@@ -134,20 +146,36 @@ Deferred to their own phases: `refresh_tokens`, `email_verification_tokens`, `pa
 | `GET /api/v1/health/readiness` | public | `200 {"status":"UP"}` / `503 {"status":"DOWN"}` | Includes MySQL check |
 | `GET /api/v1/openapi.json` | public when enabled | OpenAPI 3.1 JSON | dev/test only by default |
 | `GET /api/v1/docs` | public when enabled | `302` → Swagger UI | dev/test only by default |
-| any other path | – | `401 UNAUTHENTICATED` error body | Until the auth module exists |
+| `POST /api/v1/auth/register` | public | `201` account `{id, email, status, emailVerified, roles}` | Body `{fullName, email, password, acceptTerms}`; DRIVER role; `PENDING_VERIFICATION`; verification email; `409 EMAIL_ALREADY_REGISTERED` |
+| `POST /api/v1/auth/login` | public (Origin checked) | `200 {accessToken, tokenType, expiresIn, user}` + `Set-Cookie evs_refresh` | `401 INVALID_CREDENTIALS` (generic), `423 LOGIN_LOCKED` (5 failures → 15 min), `403 ACCOUNT_SUSPENDED` |
+| `POST /api/v1/auth/refresh` | refresh cookie (Origin checked) | `200` same as login, cookie rotated | Reused/expired/revoked → `401` and cookie cleared; reuse revokes the whole session |
+| `POST /api/v1/auth/logout` | refresh cookie (Origin checked) | `204`, cookie cleared | Revokes the session; idempotent |
+| `POST /api/v1/auth/logout-all` | bearer | `204`, cookie cleared | Revokes every session and access token of the user |
+| `POST /api/v1/auth/verify-email` | public | `204` | Body `{token}`; `400 INVALID_OR_EXPIRED_TOKEN` |
+| `POST /api/v1/auth/verify-email/resend` | public | `202` | Body `{email}`; same response for unknown emails |
+| `POST /api/v1/auth/password-reset/request` | public | `202` | Body `{email}`; same response for unknown emails |
+| `POST /api/v1/auth/password-reset/confirm` | public | `204` | Body `{token, newPassword}`; ends all sessions, clears login lock |
+| `GET /api/v1/me` | bearer | `200` account `{id, email, status, emailVerified, roles}` | Account only; profile fields come with the profile module |
+| `POST /api/v1/me/password` | bearer | `200 {accessToken, …}` | Body `{currentPassword, newPassword}`; other sessions logged out |
+| `POST /api/v1/admin/users/{userId}/deactivate` | `ROLE_ADMIN` | `200` account (`SUSPENDED`) | Body `{reason}`; revokes all sessions; audited `USER_SUSPENDED`; not on own account (`422`), not the last active admin (`409`) |
+| `POST /api/v1/admin/users/{userId}/activate` | `ROLE_ADMIN` | `200` account | Body `{reason}`; back to `ACTIVE` (or `PENDING_VERIFICATION` if never verified); audited `USER_REACTIVATED` |
+| `/api/v1/admin/**` | `ROLE_ADMIN` | – | URL rule; `403 FORBIDDEN` otherwise |
+| `/api/v1/host/**` | `ROLE_HOST` | – | URL rule; no host endpoints yet |
+| any other path | bearer | – | `401 UNAUTHENTICATED` / `TOKEN_EXPIRED` without a valid token |
 
 Response conventions (docs/api-conventions.md): single resources are returned as plain DTOs (no envelope); lists use `PageResponse` `{items, page, size, totalItems, totalPages}`; errors use `ErrorResponse`.
 
 Every response carries `X-Request-Id` (client value reused if it matches `[A-Za-z0-9-]{1,64}`, otherwise a 16-hex id). All errors use the body `{code, message, fieldErrors[], requestId, timestamp, details?}` (docs/api-conventions.md §5).
 
-Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONCURRENT_MODIFICATION` 409 (JPA optimistic lock), `UNSUPPORTED_MEDIA_TYPE` 415, `INTERNAL_ERROR` 500, `TRY_AGAIN` 503 (MySQL lock wait timeout / deadlock). Validation errors are reported for request bodies (`@Valid`), request parameters, path variables and headers (method validation), `@Validated` services (`ConstraintViolationException`), missing headers/parameters and wrong parameter types. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`.
+Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `INVALID_OR_EXPIRED_TOKEN` 400, `UNAUTHENTICATED` 401, `TOKEN_EXPIRED` 401, `INVALID_CREDENTIALS` 401, `FORBIDDEN` 403, `EMAIL_NOT_VERIFIED` 403, `ACCOUNT_SUSPENDED` 403, `ORIGIN_NOT_ALLOWED` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONCURRENT_MODIFICATION` 409 (JPA optimistic lock), `EMAIL_ALREADY_REGISTERED` 409, `ACCOUNT_STATE_CONFLICT` 409, `UNSUPPORTED_MEDIA_TYPE` 415, `SELF_ACTION_NOT_ALLOWED` 422, `LOGIN_LOCKED` 423 (`details.retryAfterSeconds`), `RATE_LIMITED` 429 (`Retry-After`), `INTERNAL_ERROR` 500, `TRY_AGAIN` 503 (MySQL lock wait timeout / deadlock). Validation errors are reported for request bodies (`@Valid`), request parameters, path variables and headers (method validation), `@Validated` services (`ConstraintViolationException`), missing headers/parameters and wrong parameter types. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`; from services: `PASSWORD_POLICY`, `INCORRECT` (current password).
 
-Business endpoints: none yet. Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
+Business endpoints: only the authentication endpoints above. Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
 
 ## 6. Key business rules (summary)
 
 - Only `APPROVED` + published chargers of active Hosts are discoverable (BR-CHG-07).
 - Exact address visible only after booking confirmation (BR-PRIV-01).
+- One account can be Driver and Host; DRIVER at registration, HOST by onboarding, ADMIN never self-assigned (BR-ACC-04). Passwords 8–72 characters / ≤ 72 bytes with a letter and a digit (BR-ACC-02); 5 failed logins lock login for 15 minutes (BR-ACC-06).
 - Time-based booking, 30-minute steps, 30 min–12 h, overlaps prevented transactionally (BR-BOOK-05).
 - Price = max(hourly rate × hours, minimum price), calculated by backend, BigDecimal / DECIMAL(12,2), HALF_UP (BR-PAY-01/02).
 - Booking confirmed only by verified payment response or signed webhook (BR-PAY-05).
@@ -156,7 +184,7 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 
 ## 7. Dependencies
 
-**Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime), `springdoc-openapi-starter-webmvc-ui` 3.2.0 (outside the BOM, pinned in `springdoc.version`). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, oauth2-resource-server, imageio-webp) are added in the phase that first uses them.
+**Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime), `springdoc-openapi-starter-webmvc-ui` 3.2.0 (outside the BOM, pinned in `springdoc.version`), `spring-boot-starter-security-oauth2-resource-server` (Spring Security's Nimbus JWT encoder/decoder; no other JWT library). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, imageio-webp) are added in the phase that first uses them.
 
 **Frontend** (`frontend/package.json`, exact versions, `package-lock.json` committed): `react` 19.3.1, `react-dom` 19.3.1, `react-router` 8.5.3. Dev: `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `typescript` 7.0.2, `vitest` 5.1.2, `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/jest-dom` 8.0.0, `@testing-library/user-event` 14.6.14, `@types/react` 19.3.3, `@types/react-dom` 19.3.0, `@types/node` 22.20.7. `leaflet` is added with the search/map feature. ESLint is deferred (not yet added).
 
@@ -168,4 +196,5 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 - Architecture and API conventions documentation (Phase 1).
 - Initial database schema (Phase 3): Flyway migrations V1–V11 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone, clean databases) and 8.0. Development seed data for the `dev` profile. No Java entities or business logic yet.
 - Backend foundation (Prompt 6): profiles dev/test/prod, MySQL pool, JPA and Flyway settings, validated `app.*` properties, method/parameter validation errors, optimistic/pessimistic lock error mapping, `PageResponse`, request-id access logging and JSON logs in prod, CORS allow-list from environment, liveness/readiness probes (readiness checks MySQL), OpenAPI + Swagger UI (dev only by default).
+- Authentication and authorization (Prompt 7, backend): registration (DRIVER role, profile row, terms acceptance, verification email), email verification and resend, login with BCrypt cost 12 (seeded cost-10 hashes upgraded on login), generic credential errors, lockout from settings, 15-minute HS256 JWT access tokens, rotating refresh tokens in an `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth` cookie with reuse detection, logout and logout-all with immediate revocation, password reset and change, `GET /me`, admin deactivation/activation with audit log, `ADMIN_BOOTSTRAP_EMAIL`, URL role rules plus `@PreAuthorize`, Origin check on cookie endpoints, per-IP rate limit on public auth endpoints, daily token cleanup, bearer scheme in OpenAPI. Emails are not sent yet: `LoggingAuthEmailSender` logs the link in dev (the notification module will send them).
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

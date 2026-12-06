@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.evshare.common.config.AppProperties;
 import com.evshare.common.config.ClockConfig;
 import com.evshare.common.error.ErrorResponseFactory;
-import com.evshare.security.SecurityConfig;
+import com.evshare.security.WebSecurityTestConfig;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +28,7 @@ class CorsConfigTest {
     @WebMvcTest(controllers = TestController.class, properties = {
             "app.base-url=http://localhost:5173", "app.currency=INR", "app.default-time-zone=Asia/Kolkata",
             "app.cors.allowed-origins=" + ALLOWED})
-    @Import({TestController.class, CorsConfig.class, SecurityConfig.class, ErrorResponseFactory.class,
+    @Import({TestController.class, CorsConfig.class, WebSecurityTestConfig.class, ErrorResponseFactory.class,
             ClockConfig.class, RequestIdFilter.class})
     @EnableConfigurationProperties(AppProperties.class)
     class WithAllowedOrigin {
@@ -67,7 +67,7 @@ class CorsConfigTest {
     @Nested
     @WebMvcTest(controllers = TestController.class, properties = {
             "app.base-url=http://localhost:5173", "app.currency=INR", "app.default-time-zone=Asia/Kolkata"})
-    @Import({TestController.class, CorsConfig.class, SecurityConfig.class, ErrorResponseFactory.class,
+    @Import({TestController.class, CorsConfig.class, WebSecurityTestConfig.class, ErrorResponseFactory.class,
             ClockConfig.class, RequestIdFilter.class})
     @EnableConfigurationProperties(AppProperties.class)
     class WithoutOrigins {

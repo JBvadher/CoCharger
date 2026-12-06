@@ -14,3 +14,11 @@ logging:
   level:
     root: WARN
     com.evshare: INFO
+
+app:
+  scheduling:
+    enabled: false
+  auth:
+    allow-ephemeral-jwt-secret: true
+    # Integration tests log in many times from 127.0.0.1; the limiter has its own unit test.
+    rate-limit-per-minute: 10000

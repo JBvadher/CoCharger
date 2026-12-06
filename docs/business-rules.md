@@ -15,7 +15,7 @@ Values marked **(setting)** are platform settings an Admin can change (FR-ADM-08
 | ID | Rule |
 |---|---|
 | BR-ACC-01 | Email is unique, compared case-insensitively and stored lowercase/trimmed. |
-| BR-ACC-02 | Password: 8–128 characters, at least one letter and one digit, not equal to the email. |
+| BR-ACC-02 | Password: 8–72 characters and at most 72 bytes in UTF-8 (the BCrypt input limit; changed from 128 in the authentication phase so no part of a password is silently ignored), at least one letter and one digit, not equal to the email. |
 | BR-ACC-03 | Account statuses: `PENDING_VERIFICATION` → `ACTIVE` → `SUSPENDED` ↔ `ACTIVE`; `DELETED` (anonymised, terminal). |
 | BR-ACC-04 | Every user has the Driver capability. Host capability is added by completing Host onboarding. Admin capability is never self-assigned. One account may be Driver and Host at the same time. |
 | BR-ACC-05 | Only `ACTIVE` users with a verified email may book, onboard as Host, create listings, or review. |

@@ -126,3 +126,24 @@ app:
     # Comma-separated exact origins; empty = same-origin only (no CORS headers).
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
     max-age-seconds: ${CORS_MAX_AGE_SECONDS:3600}
+  scheduling:
+    # @Scheduled jobs (token cleanup; booking jobs later). The test profile turns them off.
+    enabled: ${SCHEDULING_ENABLED:true}
+  # Authentication (docs/architecture.md §5, validated by AuthProperties).
+  auth:
+    # Base64 HMAC key, at least 32 random bytes. Required in prod; dev/test generate a
+    # temporary key when it is empty.
+    jwt-secret: ${JWT_SECRET:}
+    allow-ephemeral-jwt-secret: false
+    access-token-ttl: ${ACCESS_TOKEN_TTL_MINUTES:15}m
+    refresh-token-ttl: ${REFRESH_TOKEN_TTL_DAYS:14}d
+    email-verification-ttl: 24h
+    password-reset-ttl: 30m
+    max-token-emails-per-hour: 5
+    refresh-cookie-name: evs_refresh
+    cookie-secure: ${AUTH_COOKIE_SECURE:true}
+    rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:10}
+    log-token-links: false
+    admin-bootstrap-email: ${ADMIN_BOOTSTRAP_EMAIL:}
+    terms-version: ${TERMS_VERSION:2026-12-01}
+    privacy-version: ${PRIVACY_VERSION:2026-12-01}

@@ -64,8 +64,8 @@ Illustrative only – the full list is produced per module during implementation
 
 | Method & path | Purpose | FR |
 |---|---|---|
-| `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` | Account and session | FR-AUTH-01..05 |
-| `POST /auth/verify-email`, `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` | Tokens | FR-AUTH-02, 06 |
+| `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all` | Account and session | FR-AUTH-01..05 |
+| `POST /auth/verify-email`, `POST /auth/verify-email/resend`, `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` | Tokens | FR-AUTH-02, 06 |
 | `GET /me`, `PATCH /me`, `POST /me/password` | Profile | FR-PROF, FR-AUTH-07 |
 | `GET/POST /vehicles`, `PATCH/DELETE /vehicles/{id}` | Vehicles | FR-VEH |
 | `GET /public/chargers?lat=&lng=&radiusKm=&...` | Search | FR-SRCH |
@@ -94,14 +94,14 @@ Error status codes:
 
 | Status | When | Example `code` |
 |---|---|---|
-| `400` | Malformed JSON, wrong types, failed field validation | `VALIDATION_FAILED`, `MALFORMED_REQUEST` |
+| `400` | Malformed JSON, wrong types, failed field validation, invalid emailed link | `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_OR_EXPIRED_TOKEN` |
 | `401` | Missing/invalid/expired access token, bad credentials | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
-| `403` | Authenticated but not allowed | `FORBIDDEN`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED` |
+| `403` | Authenticated but not allowed; cookie request from a foreign origin | `FORBIDDEN`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`, `ORIGIN_NOT_ALLOWED` |
 | `404` | Resource missing **or not owned by caller** (no existence leak) | `NOT_FOUND`, `CHARGER_NOT_AVAILABLE` |
-| `409` | Conflicts with current state or a concurrent change | `SLOT_UNAVAILABLE`, `INVALID_BOOKING_STATE`, `CONCURRENT_MODIFICATION`, `EMAIL_ALREADY_REGISTERED` |
+| `409` | Conflicts with current state or a concurrent change | `SLOT_UNAVAILABLE`, `INVALID_BOOKING_STATE`, `CONCURRENT_MODIFICATION`, `EMAIL_ALREADY_REGISTERED`, `ACCOUNT_STATE_CONFLICT` |
 | `413` | Upload too large | `FILE_TOO_LARGE` |
 | `415` | Unsupported media / image type | `UNSUPPORTED_MEDIA_TYPE` |
-| `422` | Well-formed and valid fields, but a business rule rejects it | `OWN_CHARGER`, `VEHICLE_INCOMPATIBLE`, `OUTSIDE_AVAILABILITY`, `LEAD_TIME_TOO_SHORT`, `TOO_MANY_PENDING`, `REFUND_EXCEEDS_PAID` |
+| `422` | Well-formed and valid fields, but a business rule rejects it | `OWN_CHARGER`, `VEHICLE_INCOMPATIBLE`, `OUTSIDE_AVAILABILITY`, `LEAD_TIME_TOO_SHORT`, `TOO_MANY_PENDING`, `REFUND_EXCEEDS_PAID`, `SELF_ACTION_NOT_ALLOWED` |
 | `423` | Login temporarily locked (BR-ACC-06) | `LOGIN_LOCKED` |
 | `429` | Rate limit exceeded (NFR-06) | `RATE_LIMITED` |
 | `500` | Unexpected server error | `INTERNAL_ERROR` |
@@ -206,7 +206,10 @@ Responses that contain booking or slot times also contain the charger's `timeZon
 | Access token | `Authorization: Bearer <jwt>` on every authenticated call |
 | Expired token | `401` with `code: "TOKEN_EXPIRED"`; the client calls `POST /api/v1/auth/refresh` once and retries the original request once |
 | Refresh token | Cookie `evs_refresh`, `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`; never readable by JavaScript |
-| Login / refresh response | `{ "accessToken": "...", "expiresInSeconds": 900, "user": { "id": 1, "fullName": "...", "roles": ["DRIVER","HOST"], "emailVerified": true } }` |
+| Login / refresh response | `{ "accessToken": "...", "tokenType": "Bearer", "expiresIn": 900, "user": { "id": 1, "email": "...", "status": "ACTIVE", "emailVerified": true, "roles": ["DRIVER","HOST"] } }` with `Cache-Control: no-store`. The refresh token is never in a body. |
+| Refresh / logout failures | A failed refresh returns `401 UNAUTHENTICATED` (or `403 ACCOUNT_SUSPENDED`) and clears the cookie (`Max-Age=0`); the client then shows the login page. Two parallel refreshes with the same cookie count as token reuse and end the session, so the client must run one refresh at a time. |
+| Cookie endpoints and CSRF | `login`, `refresh`, `logout` reject a foreign `Origin` (or `Referer`) with `403 ORIGIN_NOT_ALLOWED`. Bearer tokens are ignored on the public `/auth/*` endpoints. |
+| Emailed links | `{APP_BASE_URL}/verify-email#token=…` and `{APP_BASE_URL}/reset-password#token=…` (token in the URL fragment, so it never reaches server logs or `Referer`); the SPA posts the token to the API. |
 
 ## 9. Idempotency and concurrency headers
 

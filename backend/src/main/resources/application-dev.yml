@@ -15,3 +15,12 @@ springdoc:
 logging:
   level:
     com.evshare: ${LOG_LEVEL_APP:DEBUG}
+
+app:
+  auth:
+    # Development only: a random signing key per run when JWT_SECRET is empty, the refresh
+    # cookie without "Secure" so plain-HTTP localhost works in every browser, and email links
+    # written to the log because email delivery is not built yet.
+    allow-ephemeral-jwt-secret: true
+    cookie-secure: ${AUTH_COOKIE_SECURE:false}
+    log-token-links: ${AUTH_LOG_TOKEN_LINKS:true}

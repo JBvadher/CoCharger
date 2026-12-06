@@ -19,9 +19,12 @@ import org.testcontainers.mysql.MySQLContainer;
 
 /**
  * Starts the application with the prod profile (datasource from Testcontainers) to check
- * production defaults: OpenAPI and Swagger UI are off, no dev seed data, health still public.
+ * production defaults: OpenAPI and Swagger UI are off, no dev seed data, health still public,
+ * the refresh cookie is always {@code Secure}.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// prod has no JWT_SECRET default (startup fails without it); supply a test-only key.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "JWT_SECRET=dGVzdC1vbmx5LXByb2QtcHJvZmlsZS1qd3Qta2V5LTAwMDA=")
 @ActiveProfiles("prod")
 @Testcontainers(disabledWithoutDocker = true)
 class ProdProfileIT {
@@ -46,6 +49,14 @@ class ProdProfileIT {
     void healthIsUpAndNoSeedDataIsLoaded() throws Exception {
         assertThat(get("/api/v1/health/readiness").statusCode()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users", Integer.class)).isZero();
+    }
+
+    @Test
+    void refreshCookieIsAlwaysSecureAndEmailLinksAreNeverLogged(
+            @Autowired com.evshare.auth.AuthProperties auth) {
+        assertThat(auth.cookieSecure()).isTrue();
+        assertThat(auth.logTokenLinks()).isFalse();
+        assertThat(auth.allowEphemeralJwtSecret()).isFalse();
     }
 
     private HttpResponse<String> get(String path) throws Exception {

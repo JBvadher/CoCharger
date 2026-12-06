@@ -383,14 +383,14 @@ Deletion: users and chargers are **soft-deleted** (status `DELETED`, personal da
 | Element | Design |
 |---|---|
 | Password storage | BCrypt, cost 12, via Spring Security `PasswordEncoder` (NFR-01) |
-| Access token | JWT signed HS256 with `JWT_SECRET` (≥ 256-bit, from env). Lifetime 15 min. Claims: `sub` (user id), `tv` (token version), `iat`, `exp`. **No roles in the token**; they are loaded per request (§5.3). Sent as `Authorization: Bearer <token>`. Kept **only in memory** in the SPA (never `localStorage`). |
-| Refresh token | 256-bit random opaque value. Stored server-side as SHA-256 hash in `refresh_tokens` (user, family id, expiry 14 days, revokedAt). Sent to the browser as cookie `evs_refresh`: `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. |
+| Access token | JWT signed HS256 with `JWT_SECRET` (≥ 256-bit, from env). Lifetime 15 min. Claims: `sub` (user id), `sid` (login session id), `tv` (token version), `iss`, `iat`, `exp`. **No roles in the token**; they are loaded per request (§5.3). Sent as `Authorization: Bearer <token>`. Kept **only in memory** in the SPA (never `localStorage`). |
+| Refresh token | 256-bit random opaque value. Stored server-side as SHA-256 hash in `refresh_tokens`; the family is a row in `auth_sessions` (one per login, with `revoked_at`/`revoke_reason`). Expiry 14 days from issue. Sent to the browser as cookie `evs_refresh`: `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. |
 | Rotation | Every `/auth/refresh` revokes the presented token and issues a new one in the same family. Re-use of a revoked token revokes the whole family (theft detection). |
-| Logout | Revokes the refresh token family and clears the cookie (FR-AUTH-05). |
+| Logout | Revokes the session (refresh token family) and clears the cookie (FR-AUTH-05). Because access tokens carry `sid`, that session's access tokens are rejected on the next request too. `POST /auth/logout-all` revokes every session and increments `token_version`. |
 | Revocation of access tokens | `users.token_version` is incremented on password reset/change, suspension and deletion. The auth filter rejects tokens whose `tv` differs. Effect is immediate (FR-AUTH-06, FR-AUTH-09). |
 | Email verification / password reset tokens | Random 256-bit values, stored hashed, single use, expiry 24 h / 30 min (FR-AUTH-02, FR-AUTH-06). |
 | Login throttling | `users.failed_login_count`, `users.login_locked_until` (BR-ACC-06) plus per-IP rate limit on auth endpoints (NFR-06). |
-| CSRF | API endpoints use the `Authorization` header, which browsers never attach automatically, so they are not CSRF-exposed; Spring CSRF protection is disabled for them. The only cookie-authenticated endpoints (`/auth/refresh`, `/auth/logout`) are protected by `SameSite=Strict` **and** an `Origin` header allow-list check. |
+| CSRF | API endpoints use the `Authorization` header, which browsers never attach automatically, so they are not CSRF-exposed; Spring CSRF protection is disabled for them. The only cookie-authenticated endpoints (`/auth/refresh`, `/auth/logout`, plus `/auth/login` which sets the cookie) are protected by `SameSite=Strict`, `Path=/api/v1/auth` **and** an `Origin` allow-list check (`APP_BASE_URL` origin + `CORS_ALLOWED_ORIGINS`; `Referer` is used when `Origin` is absent; requests with neither, i.e. non-browser clients, are accepted). The bearer token is ignored on the public auth endpoints, so a stale access token never blocks login, refresh or logout. |
 | JWT library | Spring Security OAuth2 Resource Server's built-in `NimbusJwtEncoder/Decoder` (no third-party JWT library) |
 
 Why not server-side HTTP sessions: sessions would need sticky routing or Spring Session storage later and full CSRF token handling in the SPA. Why not long-lived JWTs alone: they cannot be revoked. The chosen design gives stateless requests plus immediate revocation.
@@ -424,7 +424,7 @@ sequenceDiagram
 
 ### 5.3 Per-request authentication
 
-The JWT filter verifies signature and expiry, then loads the user by primary key (one indexed query) to check `status` (`ACTIVE`/`PENDING_VERIFICATION` allowed, `SUSPENDED`/`DELETED` rejected), `token_version`, roles and whether a host profile is active. The result is the `CurrentUser` principal. This single lookup is the price of instant revocation and is well within the NFR-13 budget.
+The JWT filter verifies signature, issuer and expiry, then loads the user by primary key to check `status` (`ACTIVE`/`PENDING_VERIFICATION` allowed, `SUSPENDED` → 403 `ACCOUNT_SUSPENDED`, `DELETED` rejected), `token_version`, that the `sid` session is not revoked, and loads the roles from `user_roles`. The result is the `CurrentUser` principal. These three indexed primary-key lookups are the price of instant revocation and are well within the NFR-13 budget. Implemented in `auth/DatabaseAccessTokenAuthenticator` (Prompt 7).
 
 ---
 
@@ -432,13 +432,13 @@ The JWT filter verifies signature and expiry, then loads the user by primary key
 
 ### 6.1 Roles and capabilities
 
-A user is never "only a host". Authorities are computed at request time:
+A user is never "only a host": one account holds any combination of roles (e.g. `DRIVER` + `HOST`). Authorities are loaded from `user_roles` on every request, so a granted or removed role applies to existing tokens immediately (implemented in Prompt 7):
 
 | Authority | Granted when | BR |
 |---|---|---|
-| `ROLE_DRIVER` | Every authenticated user | BR-ACC-04 |
-| `ROLE_HOST` | `host_profiles.status = ACTIVE` | BR-ACC-04, FR-HOST-05 |
-| `ROLE_ADMIN` | Row in `user_roles` with `ADMIN` (only created by another Admin or the bootstrap command) | BR-ACC-04, BR-ACC-09 |
+| `ROLE_DRIVER` | `user_roles` row `DRIVER`, created for every account at registration | BR-ACC-04 |
+| `ROLE_HOST` | `user_roles` row `HOST`, added to the same account by host onboarding when `host_profiles.status` becomes `ACTIVE` (host module); host suspension is checked by host services (BR-ACC-07) | BR-ACC-04, FR-HOST-05 |
+| `ROLE_ADMIN` | `user_roles` row `ADMIN` (only created by another Admin or `ADMIN_BOOTSTRAP_EMAIL` at startup when no admin exists) | BR-ACC-04, BR-ACC-09 |
 | `EMAIL_VERIFIED` (attribute, not a role) | `email_verified_at` set and status `ACTIVE` | BR-ACC-05 |
 
 ### 6.2 Three enforcement layers

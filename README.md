@@ -47,6 +47,12 @@ Backend settings you may want to change (all optional in development; full list 
 | `OPENAPI_ENABLED` | `true` in dev, `false` in prod | Serves `/api/v1/openapi.json` and Swagger UI at `/api/v1/docs` |
 | `LOG_LEVEL_ROOT`, `LOG_LEVEL_APP` | INFO, DEBUG in dev / INFO in prod | Log levels (`LOG_LEVEL_APP` = `com.evshare`) |
 | `LOG_FORMAT` | `logstash` in prod | JSON log format in prod (`logstash`, `ecs` or `gelf`); dev logs are plain text |
+| `JWT_SECRET` | empty in dev (random key per run) | Base64 key of at least 32 random bytes for signing access tokens. **Required in prod.** Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` |
+| `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS` | 15, 14 | Access token and refresh cookie lifetimes |
+| `AUTH_COOKIE_SECURE` | `false` in dev, always `true` in prod | `Secure` flag of the refresh cookie (dev runs on plain HTTP) |
+| `AUTH_LOG_TOKEN_LINKS` | `true` in dev, never in prod | Writes email verification / password reset links to the log while email sending is not built |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | Requests per client IP per minute on login, register, verification and reset endpoints |
+| `ADMIN_BOOTSTRAP_EMAIL` | empty | At startup, if no admin exists, grants ADMIN to the registered account with this email |
 
 The single root `.env` is read by both the backend (Spring Boot `spring.config.import`) and the frontend dev server (Vite). Real environment variables override it. `.env` is git-ignored; never commit it. `VITE_*` variables are compiled into browser code and must never hold secrets.
 
@@ -101,6 +107,12 @@ npm run dev
 
 Open http://localhost:5173. The home page shows "Backend: UP" when the backend is reachable. The dev server proxies `/api` to `DEV_BACKEND_URL` (default `http://localhost:8080`), so no CORS setup is needed.
 
+## Authentication in development
+
+- Dev seed logins (dev profile only): `admin@evshare.test` / `EvShareDev-Admin-2026!`, `driver1@evshare.test` / `EvShareDev-Driver-2026!`, `host1@evshare.test` / `EvShareDev-Host-2026!` (more in `database/README.md`). `host1` holds both DRIVER and HOST.
+- Swagger UI (`/api/v1/docs`): call `POST /api/v1/auth/login`, copy `accessToken`, press **Authorize** and paste it.
+- New registrations: the verification link is printed in the backend log (`[dev mail] Email verification for …`); post the part after `#token=` to `POST /api/v1/auth/verify-email` as `{"token": "…"}`. Password reset links work the same way.
+
 ## Tests and builds
 
 | Command (run inside the folder) | What it does |
@@ -117,7 +129,7 @@ Target: a single Ubuntu LTS server (docs/architecture.md §15). Deployment scrip
 
 1. Build: `./mvnw verify` in `backend/` (produces `backend/target/evshare.jar`) and `npm ci && npm run build` in `frontend/` (produces `frontend/dist/`).
 2. Server: install Java 21, MySQL 8 (bound to localhost) and Nginx; create the database and user with `database/create-database.sql` using a strong password.
-3. Put production variables (see `.env.example`, plus `SPRING_PROFILES_ACTIVE=prod`) in a root-owned `/etc/evshare/evshare.env`, outside the repository.
+3. Put production variables (see `.env.example`, plus `SPRING_PROFILES_ACTIVE=prod`) in a root-owned `/etc/evshare/evshare.env`, outside the repository. `JWT_SECRET` (≥ 32 random bytes, base64) is required; set `APP_BASE_URL` to the public HTTPS URL (used for email links and the `Origin` check). To create the first admin, register the account, set `ADMIN_BOOTSTRAP_EMAIL` to it and restart.
 4. Keep `OPENAPI_ENABLED` unset (off) and `CORS_ALLOWED_ORIGINS` empty unless another origin really needs the API. Logs are JSON lines on stdout (journald), each with `requestId`.
 5. Run `java -jar evshare.jar` as a systemd service with `EnvironmentFile=/etc/evshare/evshare.env`, bound to `127.0.0.1:8080`. Flyway migrates the schema on startup.
 6. Nginx: TLS (Let's Encrypt), serve `frontend/dist/` at `/`, proxy `/api/` to `127.0.0.1:8080`, fall back to `index.html` for client-side routes.

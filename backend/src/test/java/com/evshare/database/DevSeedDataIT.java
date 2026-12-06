@@ -1,6 +1,9 @@
 package com.evshare.database;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -10,6 +13,9 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,6 +33,7 @@ import org.testcontainers.mysql.MySQLContainer;
  * script changes nothing. Skipped without Docker.
  */
 @SpringBootTest
+@AutoConfigureMockMvc
 @ActiveProfiles("dev")
 @Testcontainers(disabledWithoutDocker = true)
 class DevSeedDataIT {
@@ -44,6 +51,9 @@ class DevSeedDataIT {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired
+    MockMvc mvc;
 
     @Test
     void seedRunsAsRepeatableMigrationAfterTheSchema() {
@@ -72,6 +82,27 @@ class DevSeedDataIT {
             assertThat(user.get("status")).isEqualTo("ACTIVE");
             assertThat(user.get("email_verified_at")).isNotNull();
         });
+    }
+
+    @Test
+    void seededAccountsCanLogInWithTheirRolesAndWeakHashesAreUpgraded() throws Exception {
+        Map<String, String[]> accounts = Map.of(
+                "admin@evshare.test", new String[] {"EvShareDev-Admin-2026!", "ADMIN", "DRIVER"},
+                "driver1@evshare.test", new String[] {"EvShareDev-Driver-2026!", "DRIVER"},
+                "host1@evshare.test", new String[] {"EvShareDev-Host-2026!", "DRIVER", "HOST"});
+        for (Map.Entry<String, String[]> account : accounts.entrySet()) {
+            String[] expected = account.getValue();
+            var result = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + account.getKey() + "\",\"password\":\"" + expected[0] + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.user.roles.length()").value(expected.length - 1))
+                    .andReturn();
+            for (int i = 1; i < expected.length; i++) {
+                assertThat(result.getResponse().getContentAsString()).contains("\"" + expected[i] + "\"");
+            }
+            assertThat(jdbc.queryForObject("SELECT password_hash FROM users WHERE email = ?", String.class,
+                    account.getKey())).as("BCrypt cost upgraded from 10 to 12").startsWith("$2a$12$");
+        }
     }
 
     @Test

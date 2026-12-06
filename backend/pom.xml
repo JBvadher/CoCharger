@@ -29,9 +29,10 @@
       (e.g. Hibernate 7.4.15.Final, Flyway 12.4.0, MySQL Connector/J 26.10.0,
       Testcontainers 2.0.5). Dependencies outside the BOM must declare an exact version.
       springdoc-openapi is outside the BOM and pinned by the springdoc.version property
-      (3.2.0 is built against Spring Boot 4.1.x). Further starters from
-      docs/architecture.md §17 (mail, thymeleaf, oauth2 resource server, imageio-webp)
-      are added in the phase that first needs them.
+      (3.2.0 is built against Spring Boot 4.1.x). The OAuth2 resource server starter provides
+      Spring Security's Nimbus JWT encoder/decoder for access tokens (no other JWT library).
+      Further starters from docs/architecture.md §17 (mail, thymeleaf, imageio-webp) are
+      added in the phase that first needs them.
     -->
     <dependencies>
         <dependency>
@@ -45,6 +46,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

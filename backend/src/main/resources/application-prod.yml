@@ -25,3 +25,11 @@ logging:
       console: ${LOG_FORMAT:logstash}
   level:
     com.evshare: ${LOG_LEVEL_APP:INFO}
+
+app:
+  auth:
+    # JWT_SECRET has no default here: startup fails if it is missing or shorter than 32 bytes.
+    jwt-secret: ${JWT_SECRET}
+    allow-ephemeral-jwt-secret: false
+    cookie-secure: true
+    log-token-links: false

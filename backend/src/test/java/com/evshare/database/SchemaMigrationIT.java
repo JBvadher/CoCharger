@@ -41,9 +41,11 @@ class SchemaMigrationIT {
             "charger_connectors", "charger_images", "charger_amenities", "charger_pricing", "availability_rules",
             "charger_blocked_periods", "commission_rules", "system_settings", "bookings", "booking_holds",
             "booking_status_history", "booking_price_items", "payments", "refunds", "host_payouts",
-            "host_earnings", "reviews", "conversations", "messages", "notifications", "admin_audit_logs");
+            "host_earnings", "reviews", "conversations", "messages", "notifications", "admin_audit_logs",
+            "auth_sessions", "refresh_tokens", "email_verification_tokens", "password_reset_tokens",
+            "terms_acceptances");
 
-    static final List<String> APPEND_ONLY = List.of("booking_status_history", "admin_audit_logs");
+    static final List<String> APPEND_ONLY = List.of("booking_status_history", "admin_audit_logs", "terms_acceptances");
 
     @Autowired
     JdbcTemplate jdbc;
@@ -62,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(11);
+        assertThat(history).hasSize(12);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();

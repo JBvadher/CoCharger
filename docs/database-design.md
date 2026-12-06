@@ -10,7 +10,7 @@ This document supersedes the *planned* table list in architecture.md §4.2 and �
 
 ## 1. Scope
 
-The initial schema creates **33 tables** covering the whole MVP domain: identity, host onboarding, charger listings, availability, pricing, bookings with payment holds, payments, refunds, host earnings and payouts, commission, reviews, messaging, notifications, audit and settings. It contains **no Java code**: entities, repositories and services are added module by module in later phases, and Hibernate (`ddl-auto: validate`) will then check them against these tables.
+The initial schema (V1–V11) creates **33 tables**; V12 adds 5 authentication tables (§5.10), 38 in total. They cover the whole MVP domain: identity, host onboarding, charger listings, availability, pricing, bookings with payment holds, payments, refunds, host earnings and payouts, commission, reviews, messaging, notifications, audit and settings. Entities, repositories and services are added module by module (the auth and account entities exist since Prompt 7), and Hibernate (`ddl-auto: validate`) checks them against these tables.
 
 Some purely technical tables belong to the phase that first needs them and are deliberately **not** in this schema (§10).
 
@@ -62,9 +62,10 @@ The application never writes these columns; JPA entities simply do not map them.
 | `V9__admin_audit_logs.sql` | `admin_audit_logs` |
 | `V10__seed_reference_data.sql` | Reference rows only: 3 roles, 8 connector types, 10 amenities, the 12% global commission rule, 21 platform settings |
 | `V11__cross_table_integrity.sql` | Fixes from the validation review (§12): booking vehicle must belong to the driver, booking length 30 min–24 h, payments/refunds/earnings in the booking's currency, payment-sourced earnings belong to the payment's booking, hold expiry after creation |
+| `V12__auth_sessions_and_tokens.sql` | `auth_sessions`, `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` (authentication, §5.10) |
 | `db/dev-seed/R__dev_seed_data.sql` | **Development only** (dev profile): sample accounts, hosts, vehicles and chargers (§13) |
 
-Totals after V11: 33 tables, 65 foreign keys, 91 check constraints, 132 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.7.
+Totals after V12: 38 tables, 70 foreign keys, 100 check constraints, 149 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.13 (after V11: 33 / 65 / 91 / 132).
 
 Requested-name mapping: *charger listings* → `chargers` (name kept from the architecture and the booking lock SQL), *charger images* → `charger_images`, *availability rules* → `availability_rules`, *blocked dates* → `charger_blocked_periods` (UTC ranges, not whole dates), *booking price breakdown* → `booking_price_items`, *system settings* → `system_settings`.
 
@@ -436,6 +437,20 @@ Messaging is not in the MVP feature list (business-requirements.md); the tables 
 |---|---|---|
 | `admin_audit_logs` | Append-only record of admin and security-relevant actions (BR-ADM-01): actor (NULL = system), action code, target type/id, reason, JSON before/after details (never secrets or payment data), request id, IP. | Action format check; indexes by target, actor and action, each with time |
 
+### 5.10 Authentication (V12)
+
+All tokens are 256-bit random values; only their SHA-256 hex digest is stored (`token_hash`, `VARCHAR(64)` ASCII binary, unique, `CHECK` lower-case hex). The raw value exists only in the browser cookie or the emailed link. Rows reference `users` with `ON DELETE CASCADE` (non-financial, removable with the account) except `terms_acceptances` (`RESTRICT`, legal record).
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `auth_sessions` | One row per login (a refresh-token family): user, last use, IP, user agent, `revoked_at` + `revoke_reason` (`LOGOUT`, `LOGOUT_ALL`, `REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DEACTIVATED`). Access tokens carry the session id (`sid`), so revoking a session also rejects its access tokens on the next request. | `ck_auth_sessions_revoked` (time ⇔ reason), `ix_auth_sessions_user (user_id, revoked_at)`, `ix_auth_sessions_cleanup` |
+| `refresh_tokens` | Rotating refresh tokens of a session; `used_at` is set when exchanged. A used token presented again revokes the session (theft detection). Expiry 14 days from issue. | `uk_refresh_tokens_hash`, `ix_refresh_tokens_session`, `ix_refresh_tokens_expires`, `expires_at > created_at` |
+| `email_verification_tokens` | Single-use verification links (24 h), with the email address they were sent to (a later email change invalidates them). | `uk_…_hash`, `ix_…_user (user_id, created_at)` for the 5-per-hour limit, `ix_…_expires` |
+| `password_reset_tokens` | Single-use reset links (30 min), requesting IP. Issuing a new one invalidates older ones. | `uk_…_hash`, `ix_…_user (user_id, created_at)`, `ix_…_expires` |
+| `terms_acceptances` | Append-only evidence of accepting a version of the Terms of Service / Privacy Policy at registration (FR-AUTH-01), with time and IP. | `uk_terms_acceptances_doc (user_id, document_type, document_version)`, type check |
+
+Login lockout uses the existing `users.failed_login_count` / `login_locked_until` columns and the `auth.max_failed_logins` / `auth.lockout_minutes` settings (V10). Expired tokens and ended sessions are deleted daily by `AuthTokenCleanupJob` (7 days after expiry; sessions 21 days after their end).
+
 ## 6. Referential integrity and deletion
 
 | Policy | Where |
@@ -483,18 +498,17 @@ Only lookup values and the decided defaults, never users or business data. The f
 
 ## 10. Tables deferred to later phases
 
-These belong to a module's own migration when it is implemented, so they can be designed together with the code that uses them:
+These belong to a module's own migration when it is implemented, so they can be designed together with the code that uses them (the authentication tables were added in V12, §5.10):
 
 | Table | Phase |
 |---|---|
-| `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` | Authentication and user accounts (next migration, `V12`) |
 | `payment_webhook_events` (unique provider event id, BR-PAY-06) | Payments |
 | `issues` (booking problem reports) | Session completion / support |
 | `review_reports` | Reviews moderation |
 
 ## 11. Validation
 
-`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (27 tests): migrations V1–V11 succeed in order and no repeatable (dev seed) migration ran; exactly the 33 tables exist, all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads, and (V11) a booking with another user's vehicle, bookings over 24 h, payments/refunds in a different currency, an earning linked to another booking's payment and a hold that expires before it was created.
+`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (27 tests): migrations V1–V12 succeed in order and no repeatable (dev seed) migration ran; exactly the 38 tables exist (33 before V12), all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads, and (V11) a booking with another user's vehicle, bookings over 24 h, payments/refunds in a different currency, an earning linked to another booking's payment and a hold that expires before it was created.
 
 `DevSeedDataIT.java` (6 tests) starts the application with the `dev` profile on a clean MySQL 8.4 and checks that the seed runs last as a repeatable migration, the documented passwords match the stored BCrypt hashes, roles per account, vehicles with connectors, the four chargers' workflow states, that exactly the two approved chargers are discoverable with price, availability and connectors, and that executing the seed script again changes no row count.
 
