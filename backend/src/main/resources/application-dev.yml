@@ -1,0 +1,4 @@
+# Development profile: verbose SQL off by default, readable logs.
+logging:
+  level:
+    com.evshare: DEBUG

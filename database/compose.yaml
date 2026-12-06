@@ -1,0 +1,26 @@
+# Optional local MySQL 8 for development. The application never requires Docker;
+# a locally installed MySQL 8+ works the same way (see database/README.md).
+# Reads DB_* values from the repository-root .env:
+#   docker compose --env-file .env -f database/compose.yaml up -d
+name: evshare
+services:
+  mysql:
+    image: mysql:8.4.7
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-evshare}
+      MYSQL_USER: ${DB_USERNAME:-evshare}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --transaction-isolation=READ-COMMITTED
+    ports:
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
+    volumes:
+      - evshare-mysql:/var/lib/mysql
+volumes:
+  evshare-mysql:

@@ -4,7 +4,7 @@ _Last updated: 2026-12-06_
 
 ## Current phase
 
-**Phase 1 – Architecture design: complete.** No application code has been written.
+**Phase 2 – Project scaffolding: complete.** Frontend and backend skeletons build, test and run; no business modules yet.
 
 ## Completed prompts
 
@@ -59,13 +59,46 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Q1 launch market India, currency INR. Q4 taxes out of MVP, amounts tax-inclusive.
 - Phase 0 defaults confirmed final: instant booking, 12% commission from Host share, refunds 100/50/0% at ≥24 h/≥2 h/<2 h, manual payouts, 30-min slots, 10-min hold.
 
+### Prompt 3 – Project foundation / scaffolding (2026-12-06)
+
+**Scope:** Monorepo structure (`frontend/`, `backend/`, `database/`, `scripts/`, `docs/`), React + TypeScript + Vite app, Spring Boot Maven project with Maven Wrapper, environment configuration, git ignore rules, pinned versions, start-up verification. No business modules. Git already initialised (skipped). Also delivered the infrastructure items from the previous "Next prompt": global error handler, request-id filter, `/api/v1/health`, typed API client with error parsing.
+
+**Files created**
+- `backend/`: `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `.gitattributes`; `EvShareApplication`, `common/config/ClockConfig`, `common/error/{ErrorCode, ApiException, ErrorResponse, ErrorResponseFactory, GlobalExceptionHandler}`, `common/web/RequestIdFilter`, `security/SecurityConfig`; `application.yml`, `application-dev.yml`, `application-prod.yml`, `db/migration/.gitkeep`; tests `GlobalExceptionHandlerTest`, `RequestIdFilterTest`, `EvShareApplicationIT`.
+- `frontend/`: `package.json`, `package-lock.json`, `.npmrc`, `vite.config.ts`, `tsconfig.json`, `tsconfig.app.json`, `tsconfig.node.json`, `index.html`; `src/main.tsx`, `src/vite-env.d.ts`, `src/app/{App, routes, HomePage, NotFoundPage}.tsx`, `src/api/{client, errors}.ts`, `src/styles/{tokens, global}.css`, `src/test/setup.ts`; tests `src/api/client.test.ts`, `src/app/HomePage.test.tsx`.
+- `database/compose.yaml`, `database/create-database.sql`, `database/README.md`.
+- `scripts/check-prerequisites.mjs`, `scripts/README.md`.
+- `.env.example`.
+
+**Files modified:** `.gitignore`, `README.md` (full setup/run/test/deploy instructions), `project_details.md` (folder structure, configuration, endpoints, error codes, dependencies, implemented functionality), `PROJECT_STATUS.md`.
+
+**Dependencies added (pinned):** Spring Boot 4.1.3 parent (webmvc, validation, security, data-jpa, flyway + flyway-mysql, actuator, mysql-connector-j; test: starter-test, webmvc-test, security-test, testcontainers mysql/junit-jupiter); Maven 3.9.16 via Wrapper 3.3.4 (SHA-256 verified). Frontend: react/react-dom 19.3.1, react-router 8.5.3; dev: vite 8.4.1, @vitejs/plugin-react 6.3.1, typescript 7.0.2, vitest 5.1.2, jsdom 31.0.1, Testing Library (react 16.3.3, dom 10.4.2, jest-dom 8.0.0, user-event 14.6.14), @types/*. Full list in project_details.md §7.
+
+**APIs:** `GET /api/v1/health` (public). All other paths return `401 UNAUTHENTICATED` in the standard error body. `X-Request-Id` on every response.
+
+**Database changes:** none (Flyway configured, no migrations yet; Hibernate `validate`).
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify`: 7 unit/slice tests passed (GlobalExceptionHandlerTest 5, RequestIdFilterTest 2) + 2 integration tests passed (EvShareApplicationIT against MySQL 8.4 in Testcontainers: health 200 `{"status":"UP"}` with `X-Request-Id`, protected path 401 `UNAUTHENTICATED`). BUILD SUCCESS. One fix during the run: Actuator probe groups appeared in the health body; disabled `management.endpoint.health.probes`.
+- `frontend npm test`: 5 tests passed (client 3, HomePage 2). `npm run typecheck` and `npm run build` passed (JS 82 KB gzipped).
+- Manual start-up check: MySQL 8.4 via `database/compose.yaml`; `./mvnw spring-boot:run` started in ~4 s with profile `dev` and Flyway connected; `npm run dev` served the app; `/api/v1/health` returned UP both directly and through the Vite proxy; headless Chromium showed "Backend: UP" on the home page.
+- Verified on Linux only. Cross-platform measures: Maven Wrapper (`mvnw.cmd` for Windows), `.gitattributes` line endings, Node `path` APIs, no shell scripts needed for development.
+
+**Decisions**
+- Single `.env` at the repository root for backend and frontend (Vite `envDir`), instead of a separate `frontend/.env.example` as sketched in architecture §2.2.
+- Production deployment scripts will go in `scripts/deploy/` (architecture §15.2 said `deploy/`).
+- Spring profile defaults to `dev`; `SPRING_PROFILES_ACTIVE` must be a real environment variable (values imported from `.env` cannot activate profiles).
+- Spring Boot 4.1.3 chosen (latest 4.1.x; 4.2.0 exists but architecture fixed 4.1). TypeScript 7.0.2 (current stable).
+- Starters not yet needed (mail, thymeleaf, oauth2-resource-server, springdoc, imageio-webp), `leaflet` and ESLint are deferred to the phases that use them.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
 - Production map tile / geocoding account to be opened at deployment time (config only).
 - No `main` branch yet (user's choice); work lives on `claude/*` branches.
-- `.env.example` will be created with the first code that needs configuration.
+- Windows and macOS runs not yet verified on real machines (only Linux).
+- ESLint not yet configured.
 
 ## Next prompt
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md and docs/api-conventions.md. Phase 2: project scaffolding only. Create `backend/` (Spring Boot 4.1.x, Java 21, Maven Wrapper, pinned dependencies from architecture §17, package skeleton `com.evshare.common`/`security`, `application.yml` with env placeholders and `.env` import, Flyway configured with an empty baseline, global error handler producing the api-conventions §5 error body, request-id filter, `/api/v1/health`) and `frontend/` (Vite + React + TypeScript strict, react-router, `api/client.ts` with error parsing, CSS tokens, Vitest + React Testing Library set up, dev proxy to the backend). Add `.env.example`, update `.gitignore`, and write real install/run commands in README.md for Windows, macOS and Linux. Include tests for the error handler and API client. No business features. Update project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 3: authentication and user accounts only. Add the first Flyway migration (`users`, `user_roles`, `refresh_tokens`), the `user` and `auth` modules: register (driver by default, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, project_details.md and PROJECT_STATUS.md and commit.

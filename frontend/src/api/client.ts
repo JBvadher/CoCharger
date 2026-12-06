@@ -1,0 +1,51 @@
+import { ApiError, type ApiErrorBody } from './errors';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+
+function isApiErrorBody(value: unknown): value is ApiErrorBody {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as ApiErrorBody).code === 'string' &&
+    typeof (value as ApiErrorBody).message === 'string'
+  );
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Non-JSON error (e.g. proxy error page); fall through to a generic error.
+  }
+  if (isApiErrorBody(body)) {
+    return new ApiError(response.status, { ...body, fieldErrors: body.fieldErrors ?? [] });
+  }
+  return new ApiError(response.status, {
+    code: response.status >= 500 ? 'INTERNAL_ERROR' : 'HTTP_ERROR',
+    message: `Request failed with status ${response.status}.`,
+    fieldErrors: [],
+    requestId: response.headers.get('X-Request-Id') ?? undefined,
+  });
+}
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Accept', 'application/json');
+  if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, credentials: 'same-origin' });
+  if (!response.ok) {
+    throw await parseError(response);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export function apiGet<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return apiRequest<T>(path, { ...init, method: 'GET' });
+}

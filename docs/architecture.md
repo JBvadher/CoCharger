@@ -133,7 +133,7 @@ frontend/
 ├── index.html
 ├── package.json / package-lock.json     # exact versions pinned
 ├── vite.config.ts                       # dev proxy /api -> backend
-├── .env.example                         # VITE_* variables only (public values)
+├── (env from repository-root .env)      # Vite envDir = ..; only VITE_* reach the browser
 └── src/
     ├── main.tsx                         # bootstrap
     ├── app/
@@ -738,7 +738,7 @@ Single instance in the MVP, so no distributed job lock. If a second instance is 
 ### 14.1 Mechanism
 
 - **Backend:** `application.yml` contains only non-secret defaults and `${ENV_VAR:default}` placeholders. Values come from real environment variables; for local convenience the backend also imports a `.env` file at the repository root via `spring.config.import=optional:file:../.env[.properties]` (built-in Spring Boot feature, no library; works on all OSes). Profile selected by `SPRING_PROFILES_ACTIVE` (`dev`, `test`, `prod`).
-- **Frontend:** Vite's built-in `.env` loading. Only variables prefixed `VITE_` reach the browser and they are **public by definition** – never secrets.
+- **Frontend:** Vite's built-in `.env` loading, pointed at the same repository-root `.env` (`envDir`). Only variables prefixed `VITE_` reach the browser and they are **public by definition** – never secrets.
 - **Production:** variables in a root-owned `/etc/evshare/evshare.env` read by the systemd unit (`EnvironmentFile=`), outside the repo.
 - `.env` and `.env.*` are git-ignored; `.env.example` (placeholders only) is committed with the first code (NFR-05).
 - The backend **fails fast at startup** in `prod` if a required secret is missing or a dev-only value (e.g. `PAYMENT_PROVIDER=fake`) is set.
@@ -811,7 +811,7 @@ flowchart LR
     BK --> F
 ```
 
-- Deployment scripts live in `deploy/` (Ubuntu only, isolated from application code): build artifacts, upload JAR + `dist/`, run Flyway on startup, restart service, health check `GET /api/v1/health` (Spring Boot Actuator `health` only, other actuator endpoints not exposed).
+- Deployment scripts live in `scripts/deploy/` (Ubuntu only, isolated from application code): build artifacts, upload JAR + `dist/`, run Flyway on startup, restart service, health check `GET /api/v1/health` (Spring Boot Actuator `health` only, other actuator endpoints not exposed).
 - Logs: JSON lines to stdout (journald), request id included, no secrets or personal data (NFR-22).
 - Firewall: only 22 (restricted), 80 (redirect) and 443 open; MySQL and 8080 bound to localhost.
 

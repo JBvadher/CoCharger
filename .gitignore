@@ -2,23 +2,36 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.jks
 
 # Java / Maven
 target/
 *.class
 *.log
+hs_err_pid*
+.mvn/wrapper/maven-wrapper.jar
 
 # Node / Vite
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
+npm-debug.log*
+
+# Local data (uploads, local DB files)
+data/
+uploads/
 
 # IDE / OS
 .idea/
 .vscode/
 *.iml
+.project
+.classpath
+.settings/
 .DS_Store
 Thumbs.db
-
-# Uploads (local storage)
-uploads/
+desktop.ini

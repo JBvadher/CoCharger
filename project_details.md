@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 (business analysis) and Phase 1 (architecture design) documented. **No application code exists yet.** Sections marked *Planned* describe the agreed target and must be updated as code is written. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture) and Phase 2 (project scaffolding) done. A runnable frontend and backend skeleton exists; **no business modules are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -33,23 +33,53 @@ EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting 
 
 ## 3. Folder structure
 
-Current:
+Current (the repository root is the `evshare/` monorepo):
 
 ```
 CoCharger/
-├── docs/
-│   ├── api-conventions.md
-│   ├── architecture.md
-│   ├── business-requirements.md
-│   ├── business-rules.md
-│   └── user-journeys.md
+├── backend/                         # Spring Boot 4.1.3, Java 21, Maven Wrapper
+│   ├── mvnw, mvnw.cmd, .mvn/wrapper/maven-wrapper.properties   # Maven 3.9.16, SHA-256 pinned
+│   ├── pom.xml
+│   └── src/
+│       ├── main/java/com/evshare/
+│       │   ├── EvShareApplication.java
+│       │   ├── common/config/ClockConfig.java          # UTC Clock bean
+│       │   ├── common/error/                           # ErrorCode, ApiException, ErrorResponse,
+│       │   │                                           #   ErrorResponseFactory, GlobalExceptionHandler
+│       │   ├── common/web/RequestIdFilter.java         # X-Request-Id header + MDC
+│       │   └── security/SecurityConfig.java            # stateless; only /api/v1/health public
+│       ├── main/resources/
+│       │   ├── application.yml, application-dev.yml, application-prod.yml
+│       │   └── db/migration/                           # Flyway (empty until first module)
+│       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
+├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
+│   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
+│   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
+│   ├── index.html, tsconfig*.json
+│   └── src/
+│       ├── main.tsx
+│       ├── app/ (App, routes, HomePage, NotFoundPage)
+│       ├── api/ (client.ts, errors.ts)
+│       ├── styles/ (tokens.css, global.css)
+│       └── test/setup.ts
+├── database/                        # compose.yaml (optional MySQL 8.4), create-database.sql, README
+├── scripts/                         # check-prerequisites.mjs (cross-platform Node), README
+├── docs/                            # requirements, rules, journeys, architecture, API conventions
+├── .env.example                     # single env file for backend and frontend
 ├── .gitignore
 ├── PROJECT_STATUS.md
 ├── project_details.md
 └── README.md
 ```
 
-Planned additions (layout in docs/architecture.md §2.2 and §3.1): `backend/` (Spring Boot, Maven Wrapper), `frontend/` (Vite React), `.env.example`, optional `compose.yaml` (local MySQL only), `deploy/` (Ubuntu production scripts, isolated from application code).
+Planned additions: business modules under `backend/src/main/java/com/evshare/<module>/` and `frontend/src/features/<feature>/` (docs/architecture.md §2.2, §3.1); Ubuntu deployment scripts under `scripts/deploy/` (isolated from application code; replaces the `deploy/` folder named in architecture §15.2).
+
+### Configuration
+
+- One `.env` at the repository root (copied from `.env.example`). The backend imports it via `spring.config.import: optional:file:../.env[.properties]` (and `./.env` when started from the root); the frontend reads it via Vite `envDir: '..'`. Only `VITE_*` values reach browser code.
+- Spring profile defaults to `dev` (`spring.profiles.default`). `SPRING_PROFILES_ACTIVE` must be a real environment variable to change it. `application-prod.yml` removes datasource defaults so production fails fast if they are missing.
+- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`).
+- Actuator: only `health` exposed at `/api/v1/health`, details/components hidden, probe groups disabled.
 
 ## 4. Domain entities (Planned, conceptual)
 
@@ -78,7 +108,16 @@ Planned table groups, key unique constraints and indexes: docs/architecture.md �
 
 ## 5. API endpoints
 
-None implemented yet. Conventions: docs/api-conventions.md (REST under `/api/v1`, audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; error body `{code, message, fieldErrors[], requestId, timestamp}`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
+| Method & path | Auth | Response | Notes |
+|---|---|---|---|
+| `GET /api/v1/health` | public | `200 {"status":"UP"}` | Spring Boot Actuator health |
+| any other path | – | `401 UNAUTHENTICATED` error body | Until the auth module exists |
+
+Every response carries `X-Request-Id` (client value reused if it matches `[A-Za-z0-9-]{1,64}`, otherwise a 16-hex id). All errors use the body `{code, message, fieldErrors[], requestId, timestamp, details?}` (docs/api-conventions.md §5).
+
+Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `UNSUPPORTED_MEDIA_TYPE` 415, `INTERNAL_ERROR` 500. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`.
+
+Business endpoints: none yet. Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
 
 ## 6. Key business rules (summary)
 
@@ -92,9 +131,14 @@ None implemented yet. Conventions: docs/api-conventions.md (REST under `/api/v1`
 
 ## 7. Dependencies
 
-None installed yet (no application code). Planned dependency list with reasons: docs/architecture.md §17. Exact versions are pinned when each project is scaffolded.
+**Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, oauth2-resource-server, springdoc, imageio-webp) are added in the phase that first uses them.
+
+**Frontend** (`frontend/package.json`, exact versions, `package-lock.json` committed): `react` 19.3.1, `react-dom` 19.3.1, `react-router` 8.5.3. Dev: `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `typescript` 7.0.2, `vitest` 5.1.2, `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/jest-dom` 8.0.0, `@testing-library/user-event` 14.6.14, `@types/react` 19.3.3, `@types/react-dom` 19.3.0, `@types/node` 22.20.7. `leaflet` is added with the search/map feature. ESLint is deferred (not yet added).
+
+**Tooling:** Java 21, Node.js ≥ 22.12 (Vite 8), MySQL 8.0+ (8.4 used for Docker/tests).
 
 ## 8. Implemented functionality
 
 - Business analysis and requirements documentation (Phase 0).
-- Architecture and API conventions documentation (Phase 1). No application features implemented.
+- Architecture and API conventions documentation (Phase 1).
+- Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

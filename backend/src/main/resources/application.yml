@@ -1,0 +1,58 @@
+# Non-secret defaults only. Values come from environment variables; for local
+# development a .env file at the repository root (or the working directory) is
+# imported automatically. See .env.example and docs/architecture.md §14.
+spring:
+  application:
+    name: evshare
+  config:
+    import:
+      - optional:file:../.env[.properties]
+      - optional:file:./.env[.properties]
+  profiles:
+    default: dev
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/evshare?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USERNAME:evshare}
+    password: ${DB_PASSWORD:}
+    hikari:
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    time-zone: UTC
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    access:
+      default: none
+    web:
+      base-path: /api/v1
+      exposure:
+        include: health
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      show-components: never
+      probes:
+        enabled: false
+
+app:
+  base-url: ${APP_BASE_URL:http://localhost:5173}
+  currency: ${PLATFORM_CURRENCY:INR}
+  default-time-zone: ${DEFAULT_TIME_ZONE:Asia/Kolkata}
