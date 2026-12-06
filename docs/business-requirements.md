@@ -131,7 +131,7 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 |---|---|---|---|
 | FR-HOST-01 | A verified user can start Host onboarding from their account. | M | Requires `ACTIVE` status and phone number. |
 | FR-HOST-02 | Onboarding collects: display name for hosting, short bio (optional), payout account details (account holder name, bank name, account number, bank routing code), and acceptance of Host Terms. | M | Payout account number stored encrypted at rest and shown masked (last 4 digits) everywhere. |
-| FR-HOST-03 | On completion the user gains the Host capability and can create chargers. | M | `hostProfile.status = ACTIVE`; the user keeps Driver capability. |
+| FR-HOST-03 | On completion the user gains the Host capability and can create chargers. | M | `hostProfile.status = ACTIVE`; the user keeps Driver capability. *Implemented (Prompt 10) as statuses DRAFT → SUBMITTED → UNDER_REVIEW → VERIFIED/REJECTED (+ SUSPENDED); the HOST role is added when onboarding starts and listing chargers requires VERIFIED.* |
 | FR-HOST-04 | A Host can update host profile and payout details. | M | Change of payout details is recorded in the audit log and triggers an email notification. |
 | FR-HOST-05 | Admin can suspend Host capability without suspending the user's Driver capability. | S | Suspended Host's chargers become non-discoverable (BR-CHG-08). |
 

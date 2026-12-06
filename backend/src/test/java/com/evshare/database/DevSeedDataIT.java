@@ -112,7 +112,7 @@ class DevSeedDataIT {
         assertThat(rolesOf("driver2@evshare.test")).containsExactly("DRIVER");
         assertThat(rolesOf("host1@evshare.test")).containsExactlyInAnyOrder("DRIVER", "HOST");
         assertThat(rolesOf("host2@evshare.test")).containsExactlyInAnyOrder("DRIVER", "HOST");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM host_profiles WHERE status = 'ACTIVE'", Integer.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM host_profiles WHERE status = 'VERIFIED'", Integer.class))
                 .isEqualTo(2);
     }
 
@@ -130,10 +130,10 @@ class DevSeedDataIT {
     void chargerListingsCoverTheWorkflowAndApprovedOnesAreComplete() {
         assertThat(jdbc.queryForList("SELECT status FROM chargers ORDER BY id", String.class))
                 .containsExactly("APPROVED", "PENDING_APPROVAL", "APPROVED", "DRAFT");
-        // Discoverable (BR-CHG-07) and bookable: approved, published, active host, price, availability, connector.
+        // Discoverable (BR-CHG-07) and bookable: approved, published, verified host, price, availability, connector.
         List<Map<String, Object>> discoverable = jdbc.queryForList("""
                 SELECT c.id, p.hourly_rate FROM chargers c
-                  JOIN host_profiles h ON h.id = c.host_profile_id AND h.status = 'ACTIVE'
+                  JOIN host_profiles h ON h.id = c.host_profile_id AND h.status = 'VERIFIED'
                   JOIN users u ON u.id = h.user_id AND u.status = 'ACTIVE'
                   JOIN charger_pricing p ON p.charger_id = c.id AND p.effective_to IS NULL
                  WHERE c.status = 'APPROVED' AND c.published = TRUE AND c.deleted_at IS NULL

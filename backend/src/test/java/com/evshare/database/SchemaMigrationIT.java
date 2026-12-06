@@ -64,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(14);
+        assertThat(history).hasSize(15);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -165,9 +165,9 @@ class SchemaMigrationIT {
         jdbc.update("INSERT INTO user_profiles (user_id, full_name, phone_e164) VALUES (?, 'Asha Driver', '+919876543210')",
                 driverId);
         jdbc.update("""
-                INSERT INTO host_profiles (user_id, display_name, status, terms_accepted_at, activated_at,
-                                           payout_account_last4)
-                VALUES (?, 'Ravi', 'ACTIVE', NOW(6), NOW(6), '4321')""", hostUserId);
+                INSERT INTO host_profiles (user_id, display_name, status, terms_accepted_at, agreement_version,
+                                           activated_at, payout_account_last4)
+                VALUES (?, 'Ravi', 'VERIFIED', NOW(6), '2026-12-01', NOW(6), '4321')""", hostUserId);
         hostProfileId = lastId();
         jdbc.update("""
                 INSERT INTO addresses (user_id, address_type, line1, city, postal_code, latitude, longitude)
@@ -451,6 +451,46 @@ class SchemaMigrationIT {
                 + " VALUES (?, 'MG', 'ZS EV', 'KA01AB1234', NOW(6))", driverId);
         jdbc.update("INSERT INTO vehicles (user_id, make, model, registration_number) VALUES (?, 'MG', 'ZS EV', 'KA01AB1234')",
                 hostUserId);
+    }
+
+    @Test
+    void hostOnboardingStatesAndDetailsAreConstrained() {
+        long applicant = insertUser("applicant@example.com");
+        jdbc.update("INSERT INTO host_profiles (user_id, display_name) VALUES (?, 'Asha')", applicant);
+        long draftId = lastId();
+        assertThat(jdbc.queryForObject("SELECT CONCAT(status, '/', host_type) FROM host_profiles WHERE id = ?",
+                String.class, draftId)).isEqualTo("DRAFT/INDIVIDUAL");
+        String where = " WHERE id = " + draftId;
+        assertRejected("UPDATE host_profiles SET status = 'ACTIVE'" + where);
+        assertRejected("UPDATE host_profiles SET status = 'SUBMITTED', submitted_at = NOW(6)" + where);
+        assertRejected("UPDATE host_profiles SET status = 'REJECTED', submitted_at = NOW(6)" + where);
+        assertRejected("UPDATE host_profiles SET legal_name = 'Shop Pvt Ltd'" + where);
+        assertRejected("UPDATE host_profiles SET host_type = 'BUSINESS', gstin = '29abcde1234f1z5'" + where);
+        assertRejected("UPDATE host_profiles SET payout_account_number_enc = x'0102'" + where);
+        jdbc.update("UPDATE host_profiles SET host_type = 'BUSINESS', legal_name = 'Asha EV Pvt Ltd',"
+                + " gstin = '29ABCDE1234F1Z5', terms_accepted_at = NOW(6), agreement_version = '2026-12-01',"
+                + " status = 'SUBMITTED', submitted_at = NOW(6)" + where);
+        assertRejected("UPDATE host_profiles SET status = 'VERIFIED'" + where);
+
+        // The host address must be one of the host's own addresses.
+        jdbc.update("INSERT INTO addresses (user_id, address_type, line1, city, postal_code) VALUES (?, 'HOME', 'x',"
+                + " 'Pune', '411001')", driverId);
+        long driversAddress = lastId();
+        assertRejected("UPDATE host_profiles SET address_id = " + driversAddress + where);
+        jdbc.update("INSERT INTO addresses (user_id, address_type, line1, city, postal_code) VALUES (?, 'BILLING',"
+                + " 'y', 'Pune', '411001')", applicant);
+        jdbc.update("UPDATE host_profiles SET address_id = ?" + where, lastId());
+
+        jdbc.update("INSERT INTO host_verifications (host_profile_id, verification_type, document_type,"
+                + " document_last4, submitted_at) VALUES (?, 'BUSINESS_REGISTRATION', 'GST_CERTIFICATE', '1Z55',"
+                + " NOW(6))", draftId);
+        long check = lastId();
+        assertRejected("UPDATE host_verifications SET document_last4 = '12345' WHERE id = " + check);
+        assertRejected("UPDATE host_verifications SET document_storage_key = 'k' WHERE id = " + check);
+        assertRejected("UPDATE host_verifications SET document_storage_key = 'k', document_content_type = 'text/html'"
+                + " WHERE id = " + check);
+        jdbc.update("INSERT INTO terms_acceptances (user_id, document_type, document_version, accepted_at)"
+                + " VALUES (?, 'HOST_AGREEMENT', '2026-12-01', NOW(6))", applicant);
     }
 
     @Test

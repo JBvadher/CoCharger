@@ -318,9 +318,8 @@ class UserProfileIT {
 
         Account a = account(true);
         assertThat(get("/api/v1/users/me/host-capability", a.token).status).isEqualTo(404);
-        Res noTerms = post("/api/v1/users/me/host-capability", Map.of("displayName", "Asha", "acceptHostTerms", false),
-                a.token);
-        assertThat(noTerms.status).isEqualTo(400);
+        Res noName = post("/api/v1/users/me/host-capability", Map.of("acceptHostTerms", true), a.token);
+        assertThat(noName.status).isEqualTo(400);
         Res noPhone = post("/api/v1/users/me/host-capability", request, a.token);
         assertThat(noPhone.status).isEqualTo(422);
         assertThat(noPhone.code()).isEqualTo("PHONE_REQUIRED");
@@ -329,7 +328,8 @@ class UserProfileIT {
         put("/api/v1/profile/phone", Map.of("phone", "+919876543210"), a.token);
         Res enabled = post("/api/v1/users/me/host-capability", request, a.token);
         assertThat(enabled.status).as(enabled.raw).isEqualTo(200);
-        assertThat(enabled.body.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(enabled.body.get("status").asString()).as("onboarding starts as a draft").isEqualTo("DRAFT");
+        assertThat(enabled.body.get("hostType").asString()).isEqualTo("INDIVIDUAL");
         assertThat(enabled.body.get("displayName").asString()).isEqualTo("Asha's Garage");
         assertThat(texts(enabled.body.get("roles"))).containsExactly("DRIVER", "HOST");
         assertThat(enabled.raw).doesNotContain("payout");
@@ -343,10 +343,14 @@ class UserProfileIT {
                 a.token);
         assertThat(again.status).isEqualTo(200);
         assertThat(again.body.get("displayName").asString()).as("idempotent").isEqualTo("Asha's Garage");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM host_profiles WHERE user_id = ? AND status = 'ACTIVE' "
-                + "AND terms_accepted_at IS NOT NULL", Integer.class, a.id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM host_profiles WHERE user_id = ? AND status = 'DRAFT' "
+                + "AND terms_accepted_at IS NOT NULL AND agreement_version IS NOT NULL", Integer.class, a.id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM terms_acceptances WHERE user_id = ? "
+                + "AND document_type = 'HOST_AGREEMENT'", Integer.class, a.id)).isEqualTo(1);
 
         jdbc.update("UPDATE host_profiles SET status = 'SUSPENDED', suspended_at = NOW(6) WHERE user_id = ?", a.id);
+        assertThat(get("/api/v1/users/me/host-capability", a.token).body.get("status").asString())
+                .isEqualTo("SUSPENDED");
         assertThat(post("/api/v1/users/me/host-capability", request, a.token).code())
                 .isEqualTo("HOST_CAPABILITY_SUSPENDED");
     }

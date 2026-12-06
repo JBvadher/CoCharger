@@ -22,9 +22,10 @@ import org.testcontainers.mysql.MySQLContainer;
  * production defaults: OpenAPI and Swagger UI are off, no dev seed data, health still public,
  * the refresh cookie is always {@code Secure}.
  */
-// prod has no JWT_SECRET default (startup fails without it); supply a test-only key.
+// prod has no JWT_SECRET / DATA_ENCRYPTION_KEY defaults (startup fails without them); supply test-only keys.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "JWT_SECRET=dGVzdC1vbmx5LXByb2QtcHJvZmlsZS1qd3Qta2V5LTAwMDA=")
+        properties = {"JWT_SECRET=dGVzdC1vbmx5LXByb2QtcHJvZmlsZS1qd3Qta2V5LTAwMDA=",
+                "DATA_ENCRYPTION_KEY=dGVzdC1vbmx5LWRhdGEtZW5jcnlwdGlvbi1rZXktMDA="})
 @ActiveProfiles("prod")
 @Testcontainers(disabledWithoutDocker = true)
 class ProdProfileIT {

@@ -16,6 +16,8 @@ logging:
     com.evshare: INFO
 
 app:
+  encryption:
+    allow-ephemeral-key: true
   scheduling:
     enabled: false
   auth:

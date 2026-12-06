@@ -4,6 +4,7 @@ import com.evshare.security.CurrentUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,10 +32,11 @@ class HostCapabilityController {
         return hosts.get(caller.id());
     }
 
-    @Operation(summary = "Enable host capability on my driver account; adds the HOST role, keeps DRIVER")
+    @Operation(summary = "Become a host on my existing account: adds the HOST role (keeps DRIVER) and starts "
+            + "host onboarding in DRAFT")
     @PostMapping
     HostCapabilityResponse enable(@AuthenticationPrincipal CurrentUser caller,
-                                  @Valid @RequestBody EnableHostRequest request) {
-        return hosts.enable(caller, request);
+                                  @Valid @RequestBody EnableHostRequest request, HttpServletRequest http) {
+        return hosts.enable(caller, request, http.getRemoteAddr());
     }
 }

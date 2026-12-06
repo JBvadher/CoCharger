@@ -3,14 +3,14 @@
 | | |
 |---|---|
 | Document status | v1.1 – initial schema validated, cross-table integrity migration and development seed data (Phase 3, 2026-12-06) |
-| Source of truth | Flyway migrations in `backend/src/main/resources/db/migration/` (`V1`–`V11`), plus the development-only seed in `backend/src/main/resources/db/dev-seed/`. This document explains them; if the two ever disagree, the SQL wins and this file must be corrected. |
+| Source of truth | Flyway migrations in `backend/src/main/resources/db/migration/` (`V1`–`V15`), plus the development-only seed in `backend/src/main/resources/db/dev-seed/`. This document explains them; if the two ever disagree, the SQL wins and this file must be corrected. |
 | Related | [architecture.md §4](architecture.md#4-database-architecture) (platform decisions), [business-rules.md](business-rules.md) (rules referenced as `BR-*`), [ER diagram (SVG)](database-er-diagram.svg) |
 
 This document supersedes the *planned* table list in architecture.md §4.2 and §4.3 (see §9 for the differences).
 
 ## 1. Scope
 
-The initial schema (V1–V11) creates **33 tables**; V12 adds 5 authentication tables (§5.10), 38 in total; V13 adds one column (`user_profiles.city`); V14 adds the vehicle management columns. They cover the whole MVP domain: identity, host onboarding, charger listings, availability, pricing, bookings with payment holds, payments, refunds, host earnings and payouts, commission, reviews, messaging, notifications, audit and settings. Entities, repositories and services are added module by module (the auth and account entities exist since Prompt 7), and Hibernate (`ddl-auto: validate`) checks them against these tables.
+The initial schema (V1–V11) creates **33 tables**; V12 adds 5 authentication tables (§5.10), 38 in total; V13 adds one column (`user_profiles.city`); V14 adds the vehicle management columns; V15 extends the host tables for host onboarding. They cover the whole MVP domain: identity, host onboarding, charger listings, availability, pricing, bookings with payment holds, payments, refunds, host earnings and payouts, commission, reviews, messaging, notifications, audit and settings. Entities, repositories and services are added module by module (the auth and account entities exist since Prompt 7), and Hibernate (`ddl-auto: validate`) checks them against these tables.
 
 Some purely technical tables belong to the phase that first needs them and are deliberately **not** in this schema (§10).
 
@@ -66,9 +66,10 @@ The application never writes these columns; JPA entities simply do not map them.
 | `V12__auth_sessions_and_tokens.sql` | `auth_sessions`, `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` (authentication, §5.10) |
 | `V13__user_profile_city.sql` | `user_profiles.city VARCHAR(100) NULL` (FR-PROF-01 profile city); no new keys or constraints |
 | `V14__vehicle_management.sql` | `vehicles.variant`, `ac_charging_kw`, `dc_charging_kw` (`DECIMAL(6,2)`, checks `> 0`), `image_key`, generated `registration_marker` + `uk_vehicles_registration (user_id, registration_marker)` (a registration number is unique among one user's live vehicles) |
+| `V15__host_onboarding.sql` | Host onboarding (§5.2): `host_profiles.status` values become `DRAFT`, `SUBMITTED`, `UNDER_REVIEW`, `VERIFIED`, `REJECTED`, `SUSPENDED` (data mapped `ONBOARDING` → `DRAFT`, `ACTIVE` → `VERIFIED`); new host columns `host_type`, `legal_name`, `gstin`, `address_id`, `agreement_version`, `submitted_at`, `reviewed_at`, `reviewed_by_user_id`, `rejection_reason`; `host_verifications.document_type`, `document_last4`, `document_content_type` and type `BUSINESS_REGISTRATION`; `terms_acceptances` type `HOST_AGREEMENT`; `uk_addresses_id_user` for the host-address composite FK |
 | `db/dev-seed/R__dev_seed_data.sql` | **Development only** (dev profile): sample accounts, hosts, vehicles and chargers (§13) |
 
-V14 adds one unique key and two check constraints (now 38 tables, 70 foreign keys, 102 check constraints). Totals after V12 (unchanged by V13): 38 tables, 70 foreign keys, 100 check constraints, 149 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.13 (after V11: 33 / 65 / 91 / 132).
+V15 adds 2 foreign keys, 1 unique key, 1 index and replaces/extends check constraints (now 38 tables, 72 foreign keys, 112 check constraints, 154 indexes on MySQL 8.4). V14 added one unique key and two check constraints (38 / 70 / 102). Totals after V12 (unchanged by V13): 38 tables, 70 foreign keys, 100 check constraints, 149 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.13 (after V11: 33 / 65 / 91 / 132).
 
 Requested-name mapping: *charger listings* → `chargers` (name kept from the architecture and the booking lock SQL), *charger images* → `charger_images`, *availability rules* → `availability_rules`, *blocked dates* → `charger_blocked_periods` (UTC ranges, not whole dates), *booking price breakdown* → `booking_price_items`, *system settings* → `system_settings`.
 
@@ -171,7 +172,9 @@ erDiagram
     host_profiles {
         bigint id PK
         bigint user_id FK,UK
+        varchar host_type
         varchar status
+        bigint address_id FK
         varbinary payout_account_number_enc
     }
     host_verifications {
@@ -179,6 +182,8 @@ erDiagram
         bigint host_profile_id FK
         varchar verification_type
         varchar status
+        varchar document_type
+        varchar document_last4
     }
     chargers {
         bigint id PK
@@ -361,8 +366,8 @@ erDiagram
 
 | Table | Purpose | Key constraints and indexes |
 |---|---|---|
-| `host_profiles` | Host capability of a user (one per user): display name, bio, status (`ONBOARDING`, `ACTIVE`, `SUSPENDED`), payout account. The account number is stored only as AES-256-GCM ciphertext (`VARBINARY`) plus `last4` for display (NFR-08). | `uk_host_profiles_user`; active needs terms acceptance; `SUSPENDED` ⇔ `suspended_at` |
-| `host_verifications` | One row per verification check (`PHONE`, `IDENTITY`, `ADDRESS_PROOF`, `BANK_ACCOUNT`) with review outcome. MVP: manual admin review; provider KYC later (FE-05) fills `provider` / `provider_reference`. | `uk_host_verifications_provider_ref`; rejection needs a reason; review queue index `(status, submitted_at)` |
+| `host_profiles` | Host of a user (one per user) and its onboarding state (V15): `host_type` (`INDIVIDUAL`, `BUSINESS`), display name, bio, business `legal_name` and optional `gstin` (BUSINESS only), `address_id` (one of the host's own addresses), status (`DRAFT` → `SUBMITTED` → `UNDER_REVIEW` → `VERIFIED` / `REJECTED`; `VERIFIED` ⇄ `SUSPENDED`), Host Agreement version and time, submission and review times, reviewer, rejection reason; `activated_at` = first verification. Payout account: the number is stored only as AES-256-GCM ciphertext (`VARBINARY`, bound to the row) plus `last4` for display (NFR-08). | `uk_host_profiles_user`; `fk_host_profiles_address (address_id, user_id)` → `addresses (id, user_id)`; submitted/review/verified states need the agreement; `VERIFIED` needs `activated_at`; `REJECTED` needs a reason; business fields only for BUSINESS; GSTIN pattern (case-sensitive `REGEXP_LIKE … 'c'`); ciphertext needs `last4`; `SUSPENDED` ⇔ `suspended_at`; queue index `(status, submitted_at)` |
+| `host_verifications` | One row per verification check (`PHONE`, `IDENTITY`, `ADDRESS_PROOF`, `BUSINESS_REGISTRATION`, `BANK_ACCOUNT`) with review outcome. Documents keep only `document_type` and `document_last4`; the file is AES-256-GCM encrypted in `STORAGE_DIR` under `document_storage_key` (with `document_content_type`) and deleted after the admin decision (both columns then NULL). MVP: manual admin review; provider KYC later (FE-05) fills `provider` / `provider_reference`. | `uk_host_verifications_provider_ref`; rejection needs a reason; key ⇔ content type; content type PDF/JPEG/PNG; last 4 = 4 upper-case letters/digits; review queue index `(status, submitted_at)` |
 
 ### 5.3 Charger listings (V3)
 
@@ -511,7 +516,7 @@ These belong to a module's own migration when it is implemented, so they can be 
 
 ## 11. Validation
 
-`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (28 tests): migrations V1–V14 succeed in order and no repeatable (dev seed) migration ran; exactly the 38 tables exist (33 before V12), all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads, and (V11) a booking with another user's vehicle, bookings over 24 h, payments/refunds in a different currency, an earning linked to another booking's payment and a hold that expires before it was created, and (V14) non-positive charging power and a duplicate registration number among one user's live vehicles.
+`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (29 tests): migrations V1–V15 succeed in order and no repeatable (dev seed) migration ran; exactly the 38 tables exist (33 before V12), all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads, and (V11) a booking with another user's vehicle, bookings over 24 h, payments/refunds in a different currency, an earning linked to another booking's payment and a hold that expires before it was created, and (V14) non-positive charging power and a duplicate registration number among one user's live vehicles, and (V15) unknown host statuses, submission without agreement, rejection without reason, business fields on individual hosts, lower-case GSTIN, ciphertext without last 4, a host address owned by another user, 5-character document suffixes and file keys without an allowed content type.
 
 `DevSeedDataIT.java` (6 tests) starts the application with the `dev` profile on a clean MySQL 8.4 and checks that the seed runs last as a repeatable migration, the documented passwords match the stored BCrypt hashes, roles per account, vehicles with connectors, the four chargers' workflow states, that exactly the two approved chargers are discoverable with price, availability and connectors, and that executing the seed script again changes no row count.
 
@@ -550,7 +555,7 @@ Passwords are stored as BCrypt (cost 10, `$2a$` format) hashes. The auth phase m
 
 | Data | Content |
 |---|---|
-| Host profiles | Both hosts `ACTIVE`, terms accepted, approved `PHONE` verification. Payout holder/bank/last 4 only; no account number (needs the encryption key). |
+| Host profiles | Both hosts `VERIFIED` (`ACTIVE` before V15), Host Agreement version `2026-12-01` recorded, approved `PHONE` verification. Payout holder/bank/last 4 only; no account number (needs the encryption key), so their onboarding shows the payout step incomplete. |
 | Addresses | 3 fictional charger sites: Indiranagar (Bengaluru), Koregaon Park (Pune), Whitefield (Bengaluru) |
 | Chargers | `DEV Indiranagar driveway Type 2 (7.4 kW)` – host 1, AC, `APPROVED`, published, ₹80/h · `DEV Indiranagar 3.3 kW socket` – host 1, same address, `PENDING_APPROVAL`, ₹50/h · `DEV Koregaon Park DC fast charger (30 kW)` – host 2, DC, `APPROVED`, published, ₹350/h with ₹200 minimum · `DEV Whitefield garage Type 2 (11 kW)` – host 2, `DRAFT`, ₹100/h |
 | Connectors | TYPE_2 (7.4 kW); DOMESTIC_SOCKET (3.3 kW); CCS2 (30 kW) + CHADEMO (25 kW); TYPE_2 (11 kW) |

@@ -58,9 +58,10 @@ SELECT s.user_id, r.id
 -- ---------------------------------------------------------------- hosts
 -- Payout account numbers are not seeded (they need the encryption key), only holder, bank and last 4 digits.
 INSERT INTO host_profiles (user_id, display_name, bio, status, payout_account_holder, payout_bank_name,
-                           payout_account_last4, payout_bank_routing_code, terms_accepted_at, activated_at)
-SELECT s.user_id, s.display_name, s.bio, 'ACTIVE', s.holder, 'Dev Test Bank', s.last4, 'DEVB0000001',
-       '2026-01-01 00:00:00.000000', '2026-01-01 00:00:00.000000'
+                           payout_account_last4, payout_bank_routing_code, terms_accepted_at, agreement_version,
+                           activated_at)
+SELECT s.user_id, s.display_name, s.bio, 'VERIFIED', s.holder, 'Dev Test Bank', s.last4, 'DEVB0000001',
+       '2026-01-01 00:00:00.000000', '2026-12-01', '2026-01-01 00:00:00.000000'
   FROM (SELECT @host1 AS user_id, 'Priya' AS display_name, 'Home charger in a quiet lane.' AS bio,
                'Priya Host' AS holder, '1111' AS last4
         UNION ALL SELECT @host2, 'Vikram', 'Fast charging near the city centre.', 'Vikram Host', '2222') s

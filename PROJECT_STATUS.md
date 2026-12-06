@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2026-12-06 (Prompt 9)_
+_Last updated: 2026-12-06 (Prompt 10)_
 
 ## Current phase
 
-**EV vehicle management (Prompt 9, backend): complete.** On top of Prompts 7–8 (auth, users, profile, addresses): drivers add, list, view, replace, delete and select a default vehicle at `/api/v1/vehicles` with manufacturer, model, variant, optional registration number, connector types, battery capacity, AC/DC charging power and an image reference; owner-only access; a public connector type list and a connector compatibility helper for the later charger search and booking modules. Implemented and tested against MySQL. The frontend has no login, profile or vehicle pages yet (the frontend auth prompt below is still next). No charger or booking modules.
+**Charger host onboarding (Prompt 10, backend): complete.** On top of Prompts 7–9 (auth, users, profile, addresses, vehicles): an existing driver becomes a host on the same account, chooses individual or business hosting, fills the host profile, business/address details, identity and business documents, payout account and Host Agreement, sees onboarding progress, and submits for verification; admins review through an API (queue, details, audited document download, start review, verify, reject, suspend, reinstate). Host statuses DRAFT, SUBMITTED, UNDER_REVIEW, VERIFIED, REJECTED, SUSPENDED. Sensitive data is encrypted at rest and minimised. Implemented and tested against MySQL. The frontend still has no login, profile, vehicle or host pages (the frontend auth prompt below is next). No charger or booking modules.
 
 ## Completed prompts
 
@@ -360,6 +360,53 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 10 – Charger host onboarding (2026-12-06)
+
+**Scope:** become a host (existing driver, no second account), individual/business host type, host profile, business/address details, verification information with secure handling and data minimisation, verification status tracking, Host Agreement acceptance, onboarding progress; statuses DRAFT, SUBMITTED, UNDER_REVIEW, VERIFIED, REJECTED, SUSPENDED; admin review APIs only as far as the workflow needs (no admin UI); tests and docs. Built on branch `claude/project-thread-i895ad` (Prompt 9), integrating the Prompt 8 endpoint `POST /api/v1/users/me/host-capability` instead of duplicating it.
+
+**Implemented**
+1. **Migration V15** (extends V2 tables, nothing dropped): `host_profiles.status` now holds the six onboarding statuses (existing `ONBOARDING` → `DRAFT`, `ACTIVE` → `VERIFIED`, default `DRAFT`); new `host_type`, `legal_name`, `gstin`, `address_id` (composite FK to the host's own address through new `uk_addresses_id_user`), `agreement_version`, `submitted_at`, `reviewed_at`, `reviewed_by_user_id`, `rejection_reason`, queue index; `host_verifications.document_type`, `document_last4`, `document_content_type`, type `BUSINESS_REGISTRATION`; `terms_acceptances` type `HOST_AGREEMENT`. Pattern checks use case-sensitive `REGEXP_LIKE(…, 'c')` (the column collation is case-insensitive). Dev seed hosts now `VERIFIED`.
+2. **Become a host**: `POST /users/me/host-capability` now creates the host in `DRAFT` (was `ACTIVE`), takes optional `hostType` and an optional `acceptHostTerms` (was required), adds HOST and keeps DRIVER on the same account. Requirements unchanged (ACTIVE, verified email, phone).
+3. **Onboarding API** `/api/v1/host/onboarding` (HOST role): `GET` (status, details, verification checks, agreement, progress with steps/next step/`canSubmit`), `PUT /profile`, `PUT /business-details`, `POST /documents` (multipart), `PUT /payout`, `POST /agreement`, `POST /submit`. Every change locks the `host_profiles` row (`SELECT … FOR UPDATE`) so host edits and admin decisions cannot interleave. Edits allowed in DRAFT/REJECTED; locked during SUBMITTED/UNDER_REVIEW (`409 HOST_ONBOARDING_LOCKED`) and SUSPENDED (`409 HOST_CAPABILITY_SUSPENDED`); VERIFIED hosts may change only name/bio and accept a newer agreement.
+4. **Steps and submission**: HOST_PROFILE, BUSINESS_DETAILS (address; plus legal name for BUSINESS), IDENTITY_DOCUMENT, BUSINESS_DOCUMENT (BUSINESS only), PAYOUT_DETAILS, HOST_AGREEMENT (current `HOST_AGREEMENT_VERSION`), SUBMISSION, VERIFICATION. Submit reports missing steps (`422 HOST_ONBOARDING_INCOMPLETE`, `details.missingSteps`), re-checks the phone number and adds a pending BANK_ACCOUNT check.
+5. **Secure verification data**: documents are PDF/JPEG/PNG detected from their first bytes (never from the file name or client content type), max 5 MB; encrypted with AES-256-GCM (new `common/crypto/DataCipher`, key `DATA_ENCRYPTION_KEY`, AAD bound to the storage key) and written under a random key to private file storage (new `storage/FileStorage` + `LocalFileStorage`, `STORAGE_DIR`, `java.nio` only, path-traversal safe, atomic write, removed again on rollback). The database keeps only document type and the last 4 characters of the document number; no full ID numbers, dates of birth or images. Files are deleted after the admin decision (approve or reject); replaced pending files are deleted after commit. The payout account number is encrypted (AAD bound to the host row) and only `XXXXXX` + last 4 is ever returned; `PayoutDetailsRequest.toString()` masks it. Admin downloads are audited and sent with `Cache-Control: no-store`, `Content-Disposition: attachment`, `nosniff`.
+6. **Admin review API** `/api/v1/admin/hosts` (ADMIN): queue (default SUBMITTED + UNDER_REVIEW, oldest first, status filter, paging), detail with owner contact, document download, `start-review` (SUBMITTED → UNDER_REVIEW), `approve` (UNDER_REVIEW → VERIFIED, pending checks APPROVED), `reject` (reason required, SUBMITTED/UNDER_REVIEW → REJECTED, checks REJECTED, host must upload documents again), `suspend` / `reinstate` (VERIFIED ⇄ SUSPENDED, account stays a driver). Own application `422 SELF_ACTION_NOT_ALLOWED`; wrong state `409 HOST_STATUS_CONFLICT`; every action audit-logged in the same transaction (`HOST_REVIEW_STARTED`, `HOST_DOCUMENT_VIEWED`, `HOST_VERIFIED`, `HOST_REJECTED`, `HOST_SUSPENDED`, `HOST_REINSTATED`).
+7. **Errors**: new codes `HOST_ONBOARDING_LOCKED` 409, `HOST_STATUS_CONFLICT` 409, `HOST_ONBOARDING_INCOMPLETE` 422, `PAYLOAD_TOO_LARGE` 413; multipart size → 413, missing part → `VALIDATION_FAILED`, broken multipart → `MALFORMED_REQUEST`.
+8. **Swagger**: tags Host onboarding and Admin: host verification.
+
+**Files created**
+- `backend/src/main/resources/db/migration/V15__host_onboarding.sql`
+- `backend/src/main/java/com/evshare/host/`: `HostType`, `HostVerification`, `HostVerificationRepository`, `VerificationType`, `VerificationStatus`, `DocumentType`, `OnboardingStep`, `HostProperties`, `HostViews`, `VerificationDocuments`, `HostOnboardingService`, `HostOnboardingController`, `HostReviewService`, `AdminHostController`, `HostProfileRequest`, `BusinessDetailsRequest`, `PayoutDetailsRequest`, `AgreementRequest`, `ReasonRequest`, `HostOnboardingResponse`, `AdminHostSummaryResponse`, `AdminHostDetailResponse`
+- `backend/src/main/java/com/evshare/common/crypto/`: `DataCipher`, `EncryptionProperties`; `backend/src/main/java/com/evshare/storage/`: `FileStorage`, `LocalFileStorage`, `StorageProperties`; `backend/src/main/java/com/evshare/address/AddressDirectory.java`
+- Tests: `host/HostOnboardingServiceTest`, `host/VerificationDocumentsTest`, `host/HostOnboardingIT`, `common/crypto/DataCipherTest`, `storage/LocalFileStorageTest`
+
+**Files modified**
+- `host/HostProfile` (all columns, workflow methods), `HostStatus` (six statuses), `HostProfileRepository` (row locks, queue), `HostCapabilityService` / `HostCapabilityController` / `EnableHostRequest` / `HostCapabilityResponse` (DRAFT start, host type, optional agreement, `hostProfileId`, `verifiedAt` instead of `activatedAt`), `common/error/ErrorCode.java`, `common/error/GlobalExceptionHandler.java`
+- `application.yml` (multipart limits, `app.encryption`, `app.storage`, `app.host`), `application-dev.yml` / `application-test.yml` (ephemeral encryption key allowed), `application-prod.yml` (`DATA_ENCRYPTION_KEY` required), `db/dev-seed/R__dev_seed_data.sql` (hosts `VERIFIED`)
+- Tests: `host/HostCapabilityServiceTest`, `user/UserProfileIT` (DRAFT, agreement row), `database/SchemaMigrationIT` (15 migrations, V15 constraint test), `database/DevSeedDataIT` (VERIFIED hosts), `EvShareApplicationIT` (15 migrations), `ProdProfileIT` (test encryption key)
+- Docs: `.env.example`, `README.md`, `project_details.md`, `docs/architecture.md` (§5 role table, §4 module table, §14 `DATA_ENCRYPTION_KEY` replaces planned `PAYOUT_ENCRYPTION_KEY`), `docs/api-conventions.md` (§3), `docs/database-design.md` (V15, §5.2, §11, §13), `docs/business-requirements.md` (FR-HOST-03 note), `database/README.md`, `PROJECT_STATUS.md`
+
+**Dependencies added/changed:** none (JDK `javax.crypto` and `java.nio` only). Frontend not changed.
+
+**APIs created:** `GET /api/v1/host/onboarding`, `PUT /api/v1/host/onboarding/profile`, `PUT /api/v1/host/onboarding/business-details`, `POST /api/v1/host/onboarding/documents`, `PUT /api/v1/host/onboarding/payout`, `POST /api/v1/host/onboarding/agreement`, `POST /api/v1/host/onboarding/submit`, `GET /api/v1/admin/hosts`, `GET /api/v1/admin/hosts/{hostProfileId}`, `GET /api/v1/admin/hosts/{hostProfileId}/verifications/{verificationId}/document`, `POST /api/v1/admin/hosts/{hostProfileId}/start-review|approve|reject|suspend|reinstate`. **Changed:** `POST /api/v1/users/me/host-capability` (starts DRAFT; `hostType` and optional `acceptHostTerms`), `GET/POST` response adds `hostProfileId`, `hostType`, renames `activatedAt` → `verifiedAt`. New field codes: `INVALID_GSTIN`, `INVALID_LAST4`, `INVALID_DOCUMENT_FILE`, `INVALID_ACCOUNT_NUMBER`, `INVALID_IFSC`, `AGREEMENT_VERSION_OUTDATED`.
+
+**Database changes:** V15 as above: 10 columns on `host_profiles`, 3 on `host_verifications`, 2 FKs, 1 unique key, 1 index, check constraints replaced/added; totals 38 tables, 72 FKs, 112 checks, 154 indexes (MySQL 8.4, `information_schema`). Existing rows mapped losslessly; verified by applying V1–V14 + the previous seed to a MySQL 8.4 container, adding an `ONBOARDING` host, then V15 + the new seed: rows became `VERIFIED`, `VERIFIED`, `DRAFT` with no errors.
+
+**Tests executed (actual results)**
+- Unit/slice (`./mvnw verify`, surefire): **160/160 passed** (new: HostOnboardingServiceTest 13, VerificationDocumentsTest 3, DataCipherTest 3, LocalFileStorageTest 2, HostCapabilityServiceTest +1 = 7; existing 138).
+- Integration (Docker + MySQL 8.4 via Testcontainers), first full run **76/80**: HostOnboardingIT 3/3, UserProfileIT 12, AuthFlowIT 14, VehicleIT 6, DevSeedDataIT 7, EvShareApplicationIT 6 passed; SchemaMigrationIT 28/29 (the new V15 test showed a lower-case GSTIN was accepted, because `REGEXP` follows the case-insensitive collation; fixed with `REGEXP_LIKE(…, 'c')` for the GSTIN and document suffix checks) and ProdProfileIT 0/3 (prod now requires `DATA_ENCRYPTION_KEY`; the test supplies a test key). Re-run alone after the fixes: SchemaMigrationIT **29/29**, ProdProfileIT **3/3**. The dev seed's agreement version was then aligned and DevSeedDataIT re-run alone: **7/7**. The full suite was not re-run after these two SQL-only changes.
+- HostOnboardingIT covers: driver → host on the same account (no second user row), 403 on onboarding before becoming a host, progress 1/7 and missing steps on early submit, all steps, account number and document encrypted at rest (DB bytes and file on disk do not contain the plain values), responses never contain the number, storage keys or file contents, submit + lock, admin queue/detail, approve before review 409, start review, document download (bytes, type, no-store, attachment) and audit rows, approve → VERIFIED 100 % with files deleted, verified host renames but cannot change payout; business host: legal name required, GST certificate, missing BUSINESS_DOCUMENT, 3-character suffix rejected, rejection with reason (blank reason 400), files deleted, re-upload and resubmit; admin cannot review own application, HTML file 400, 5 MB+ file 413, unknown document type 400, suspend (driver features still work, edits 409, double suspend 409), reinstate, status filter, unknown id 404.
+- Frontend not touched; not re-run. Verified on Linux only.
+
+**Known limitations**
+- No frontend pages (frontend auth comes first); no admin UI (later phase).
+- No email notifications on submission/decision (notification module not built).
+- Verified hosts cannot change payout details or business/identity data online; this needs a re-verification flow (with the payouts module). Payout bank accounts are not validated with a bank (penny drop) or KYC provider (FE-05).
+- Documents are deleted after the decision, so re-verification needs a new upload; there is no time-based purge of documents of abandoned drafts yet.
+- Losing or changing `DATA_ENCRYPTION_KEY` makes stored payout numbers and pending documents unreadable (no key rotation yet). In dev without the variable, data from an earlier run cannot be decrypted.
+- Suspending a host does not yet hide its chargers (charger module, BR-CHG-08); charger creation must check `VERIFIED` when that module is built.
+- Seeded hosts have no encrypted account number, so their payout step shows incomplete.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -368,8 +415,9 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Windows and macOS runs not yet verified on real machines (only Linux).
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
-- Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03) and host payout details are still to be built.
-- Frontend pages for auth, profile and vehicles are not built yet.
+- Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
+- Frontend pages for auth, profile, vehicles and host onboarding are not built yet.
+- Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 

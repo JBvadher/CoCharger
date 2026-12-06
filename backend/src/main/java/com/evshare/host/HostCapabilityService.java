@@ -6,17 +6,16 @@ import com.evshare.security.CurrentUser;
 import com.evshare.user.ProfileService;
 import com.evshare.user.RoleCode;
 import com.evshare.user.UserAccountService;
-import java.time.Clock;
-import java.time.temporal.ChronoUnit;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Adds the HOST role to an existing driver account (BR-ACC-04, FR-HOST-01/03). The account
- * keeps DRIVER. Requires an ACTIVE account with a verified email (BR-ACC-05) and a mobile
- * number (FR-PROF-02). Calling it again when already a host changes nothing. Payout details
- * are collected later by host onboarding (FR-HOST-02/04) before any payout is made.
+ * "Become a host": adds the HOST role to an existing driver account and starts host onboarding
+ * in DRAFT (BR-ACC-04, FR-HOST-01). The account keeps DRIVER; no second account is created.
+ * Requires an ACTIVE account with a verified email (BR-ACC-05) and a mobile number (FR-PROF-02).
+ * Calling it again changes nothing. Listing chargers needs the host to be VERIFIED, which happens
+ * through onboarding ({@link HostOnboardingService}) and admin review ({@link HostReviewService}).
  */
 @Service
 class HostCapabilityService {
@@ -24,14 +23,14 @@ class HostCapabilityService {
     private final HostProfileRepository hosts;
     private final UserAccountService accounts;
     private final ProfileService profiles;
-    private final Clock clock;
+    private final HostOnboardingService onboarding;
 
     HostCapabilityService(HostProfileRepository hosts, UserAccountService accounts, ProfileService profiles,
-                          Clock clock) {
+                          HostOnboardingService onboarding) {
         this.hosts = hosts;
         this.accounts = accounts;
         this.profiles = profiles;
-        this.clock = clock;
+        this.onboarding = onboarding;
     }
 
     @Transactional(readOnly = true)
@@ -42,7 +41,7 @@ class HostCapabilityService {
     }
 
     @Transactional
-    HostCapabilityResponse enable(CurrentUser caller, EnableHostRequest request) {
+    HostCapabilityResponse enable(CurrentUser caller, EnableHostRequest request, String ipAddress) {
         caller.requireVerifiedEmail();
         long userId = caller.id();
         if (profiles.phoneOf(userId).isEmpty()) {
@@ -52,17 +51,19 @@ class HostCapabilityService {
         if (host != null && host.getStatus() == HostStatus.SUSPENDED) {
             throw new ApiException(ErrorCode.HOST_CAPABILITY_SUSPENDED);
         }
-        if (host == null || host.getStatus() == HostStatus.ONBOARDING) {
+        if (host == null) {
             String bio = request.bio() == null || request.bio().isBlank() ? null : request.bio().trim();
-            if (host == null) {
-                host = new HostProfile(userId, request.displayName().trim(), bio);
-            }
-            host.activate(request.displayName().trim(), bio, clock.instant().truncatedTo(ChronoUnit.MICROS));
+            HostType type = request.hostType() == null ? HostType.INDIVIDUAL : request.hostType();
+            host = new HostProfile(userId, type, request.displayName().trim(), bio);
             try {
                 host = hosts.saveAndFlush(host);
             } catch (DataIntegrityViolationException e) {
                 // Two parallel requests: uk_host_profiles_user keeps one row; the other caller retries.
                 throw new ApiException(ErrorCode.CONCURRENT_MODIFICATION);
+            }
+            if (Boolean.TRUE.equals(request.acceptHostTerms())) {
+                onboarding.recordAgreement(host, ipAddress);
+                host = hosts.saveAndFlush(host);
             }
         }
         accounts.grantRole(userId, RoleCode.HOST, null);

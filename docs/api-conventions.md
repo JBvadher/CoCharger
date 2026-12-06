@@ -44,7 +44,7 @@ Paths are grouped by audience so URL-level security rules stay simple (see archi
 | `/api/v1/public/...` | Anyone, including visitors | none |
 | `/api/v1/auth/...` | Registration, login, refresh, logout, verify, reset | none / refresh cookie |
 | `/api/v1/me`, `/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`, `/api/v1/vehicles`, `/api/v1/bookings`, `/api/v1/reviews`, `/api/v1/issues`, `/api/v1/notifications` | Signed-in user acting as Driver / account owner | Bearer |
-| `/api/v1/host/...` | Signed-in Host managing own listings, bookings, earnings | Bearer + `ROLE_HOST` (enabling host capability is `POST /api/v1/users/me/host-capability`: Bearer only) |
+| `/api/v1/host/...` | Signed-in Host managing own listings, bookings, earnings | Bearer + `ROLE_HOST` (becoming a host is `POST /api/v1/users/me/host-capability`: Bearer only; host onboarding is `/api/v1/host/onboarding`) |
 | `/api/v1/admin/...` | Admins | Bearer + `ROLE_ADMIN` |
 | `/api/v1/webhooks/{provider}` | Payment provider | Signature verification |
 | `/api/v1/health` | Load balancer / deploy script | none |
@@ -69,7 +69,9 @@ Illustrative only – the full list is produced per module during implementation
 | `GET /users/me`, `GET /users/me/roles`, `POST /users/me/password`, `GET /users` (admin), `GET /users/{id}` (owner or admin) | Account | FR-AUTH-07, FR-ADM-02 |
 | `GET/PUT /profile`, `PUT /profile/phone`, `PUT/DELETE /profile/photo` | Profile (implemented, Prompt 8) | FR-PROF-01 |
 | `GET/POST /addresses`, `GET/PUT/DELETE /addresses/{id}` | Addresses (implemented, Prompt 8) | FR-PROF-01 |
-| `GET/POST /users/me/host-capability` | Host capability on a driver account (implemented, Prompt 8) | FR-HOST-01/03 |
+| `GET/POST /users/me/host-capability` | Become a host on a driver account (implemented, Prompt 8; starts onboarding in DRAFT since Prompt 10) | FR-HOST-01/03 |
+| `GET /host/onboarding`, `PUT /host/onboarding/profile`, `PUT /host/onboarding/business-details`, `POST /host/onboarding/documents` (multipart), `PUT /host/onboarding/payout`, `POST /host/onboarding/agreement`, `POST /host/onboarding/submit` | Host onboarding (implemented, Prompt 10) | FR-HOST-02/04 |
+| `GET /admin/hosts`, `GET /admin/hosts/{id}`, `GET /admin/hosts/{id}/verifications/{vid}/document`, `POST /admin/hosts/{id}/start-review\|approve\|reject\|suspend\|reinstate` | Admin host verification (implemented, Prompt 10; API only) | FR-HOST-05, FR-ADM |
 | `GET/POST /vehicles`, `GET/PUT/DELETE /vehicles/{id}`, `POST /vehicles/{id}/set-default` | Vehicles (implemented, Prompt 9; `PUT` = full replacement like addresses) | FR-VEH |
 | `GET /public/connector-types` | Connector type reference list (implemented, Prompt 9) | FR-VEH-01, FR-CHG |
 | `GET /public/chargers?lat=&lng=&radiusKm=&...` | Search | FR-SRCH |

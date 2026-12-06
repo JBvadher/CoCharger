@@ -324,7 +324,7 @@ The originally planned tables and their ownership:
 | Module | Tables |
 |---|---|
 | user / auth | `users`, `user_roles`, `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `vehicles`, `vehicle_connectors`, `terms_acceptances` |
-| host | `host_profiles` (payout account number stored AES-256-GCM encrypted, NFR-08) |
+| host | `host_profiles`, `host_verifications` (payout account number and verification document files AES-256-GCM encrypted, NFR-08; documents deleted after review) |
 | charger | `chargers`, `charger_connectors`, `charger_amenities`, `charger_photos`, `availability_windows`, `availability_blocks` |
 | booking | `bookings`, `booking_status_history`, `issues` |
 | payment | `payment_transactions`, `webhook_events` |
@@ -437,7 +437,7 @@ A user is never "only a host": one account holds any combination of roles (e.g. 
 | Authority | Granted when | BR |
 |---|---|---|
 | `ROLE_DRIVER` | `user_roles` row `DRIVER`, created for every account at registration | BR-ACC-04 |
-| `ROLE_HOST` | `user_roles` row `HOST`, added to the same account by host onboarding when `host_profiles.status` becomes `ACTIVE` (host module); host suspension is checked by host services (BR-ACC-07) | BR-ACC-04, FR-HOST-05 |
+| `ROLE_HOST` | `user_roles` row `HOST`, added to the same account by "become a host" (`POST /users/me/host-capability`), which starts onboarding in `host_profiles.status = DRAFT`; listing chargers additionally requires `VERIFIED` after admin review, and host suspension (`SUSPENDED`) is checked by host services (BR-ACC-07) | BR-ACC-04, FR-HOST-05 |
 | `ROLE_ADMIN` | `user_roles` row `ADMIN` (only created by another Admin or `ADMIN_BOOTSTRAP_EMAIL` at startup when no admin exists) | BR-ACC-04, BR-ACC-09 |
 | `EMAIL_VERIFIED` (attribute, not a role) | `email_verified_at` set and status `ACTIVE` | BR-ACC-05 |
 
@@ -757,7 +757,8 @@ Single instance in the MVP, so no distributed job lock. If a second instance is 
 | `DB_USERNAME` / `DB_PASSWORD` | backend | `evshare` / – | password yes |
 | `JWT_SECRET` | backend | base64, ≥ 32 bytes | yes |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | backend | `15` / `14` | no |
-| `PAYOUT_ENCRYPTION_KEY` | backend (AES-256-GCM, NFR-08) | base64, 32 bytes | yes |
+| `DATA_ENCRYPTION_KEY` | backend (AES-256-GCM for payout account numbers and verification documents, NFR-08; implemented in Prompt 10, replaces the planned `PAYOUT_ENCRYPTION_KEY`) | base64, 32 bytes | yes |
+| `HOST_AGREEMENT_VERSION` | backend | `2026-12-01` | no |
 | `PLATFORM_CURRENCY` | backend | `INR` | no |
 | `DEFAULT_TIME_ZONE` | backend | `Asia/Kolkata` | no |
 | `PAYMENT_PROVIDER` | backend | `fake` (dev), `razorpay` (prod) | no |

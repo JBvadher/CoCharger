@@ -33,3 +33,7 @@ app:
     allow-ephemeral-jwt-secret: false
     cookie-secure: true
     log-token-links: false
+  encryption:
+    # No default: startup fails unless DATA_ENCRYPTION_KEY is a base64 32-byte key.
+    data-key: ${DATA_ENCRYPTION_KEY}
+    allow-ephemeral-key: false

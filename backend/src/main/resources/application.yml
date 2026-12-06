@@ -53,6 +53,12 @@ spring:
     out-of-order: false
     clean-disabled: true
 
+  # ---------- Uploads (host verification documents, max 5 MB) ----------
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
   # ---------- JSON ----------
   jackson:
     time-zone: UTC
@@ -147,3 +153,17 @@ app:
     admin-bootstrap-email: ${ADMIN_BOOTSTRAP_EMAIL:}
     terms-version: ${TERMS_VERSION:2026-12-01}
     privacy-version: ${PRIVACY_VERSION:2026-12-01}
+  # Sensitive data at rest (payout account numbers, verification documents): AES-256-GCM.
+  # Base64 of exactly 32 random bytes. Required in prod; dev/test use a random key per run when
+  # empty (data saved in an earlier run then cannot be decrypted).
+  encryption:
+    data-key: ${DATA_ENCRYPTION_KEY:}
+    allow-ephemeral-key: false
+  # Private and uploaded files (outside any web root). Relative paths are resolved from the
+  # backend's working directory.
+  storage:
+    dir: ${STORAGE_DIR:./data/uploads}
+  # Host onboarding.
+  host:
+    agreement-version: ${HOST_AGREEMENT_VERSION:2026-12-01}
+    max-document-bytes: 5242880

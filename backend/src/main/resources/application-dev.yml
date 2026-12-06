@@ -17,6 +17,10 @@ logging:
     com.evshare: ${LOG_LEVEL_APP:DEBUG}
 
 app:
+  encryption:
+    # Development only: random key per run when DATA_ENCRYPTION_KEY is empty. Set the
+    # variable in .env to keep encrypted data readable across restarts.
+    allow-ephemeral-key: true
   auth:
     # Development only: a random signing key per run when JWT_SECRET is empty, the refresh
     # cookie without "Secure" so plain-HTTP localhost works in every browser, and email links
