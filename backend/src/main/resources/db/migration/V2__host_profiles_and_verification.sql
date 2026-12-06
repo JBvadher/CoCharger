@@ -1,0 +1,57 @@
+-- EVShare initial schema, part 2: host capability and host verification.
+
+CREATE TABLE host_profiles (
+    id                         BIGINT        NOT NULL AUTO_INCREMENT,
+    user_id                    BIGINT        NOT NULL,
+    display_name               VARCHAR(60)   NOT NULL,
+    bio                        VARCHAR(1000) NULL,
+    status                     VARCHAR(32)   NOT NULL DEFAULT 'ONBOARDING',
+    payout_account_holder      VARCHAR(100)  NULL,
+    payout_bank_name           VARCHAR(100)  NULL,
+    payout_account_number_enc  VARBINARY(512) NULL COMMENT 'AES-256-GCM ciphertext (NFR-08); never plaintext',
+    payout_account_last4       CHAR(4)       NULL,
+    payout_bank_routing_code   VARCHAR(20)   NULL COMMENT 'IFSC in India',
+    terms_accepted_at          DATETIME(6)   NULL,
+    activated_at               DATETIME(6)   NULL,
+    suspended_at               DATETIME(6)   NULL,
+    suspension_reason          VARCHAR(1000) NULL,
+    version                    BIGINT        NOT NULL DEFAULT 0,
+    created_at                 DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at                 DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT pk_host_profiles PRIMARY KEY (id),
+    CONSTRAINT uk_host_profiles_user UNIQUE (user_id),
+    CONSTRAINT fk_host_profiles_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT ck_host_profiles_status CHECK (status IN ('ONBOARDING', 'ACTIVE', 'SUSPENDED')),
+    CONSTRAINT ck_host_profiles_last4 CHECK (payout_account_last4 IS NULL OR payout_account_last4 REGEXP '^[0-9]{4}$'),
+    CONSTRAINT ck_host_profiles_active CHECK (status = 'ONBOARDING' OR (terms_accepted_at IS NOT NULL AND activated_at IS NOT NULL)),
+    CONSTRAINT ck_host_profiles_suspended CHECK ((status = 'SUSPENDED') = (suspended_at IS NOT NULL)),
+    INDEX ix_host_profiles_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
+
+-- Verification checks on a host (manual Admin review in the MVP; provider KYC later, FE-05).
+CREATE TABLE host_verifications (
+    id                   BIGINT        NOT NULL AUTO_INCREMENT,
+    host_profile_id      BIGINT        NOT NULL,
+    verification_type    VARCHAR(32)   NOT NULL,
+    status               VARCHAR(32)   NOT NULL DEFAULT 'PENDING',
+    document_storage_key VARCHAR(255)  NULL COMMENT 'Private file key; never public',
+    provider             VARCHAR(32)   NULL COMMENT 'NULL = manual review',
+    provider_reference   VARCHAR(128)  NULL,
+    submitted_at         DATETIME(6)   NOT NULL,
+    reviewed_by_user_id  BIGINT        NULL,
+    reviewed_at          DATETIME(6)   NULL,
+    rejection_reason     VARCHAR(1000) NULL,
+    expires_at           DATETIME(6)   NULL,
+    created_at           DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at           DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT pk_host_verifications PRIMARY KEY (id),
+    CONSTRAINT fk_host_verifications_host FOREIGN KEY (host_profile_id) REFERENCES host_profiles (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_host_verifications_reviewer FOREIGN KEY (reviewed_by_user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT uk_host_verifications_provider_ref UNIQUE (provider, provider_reference),
+    CONSTRAINT ck_host_verifications_type CHECK (verification_type IN ('PHONE', 'IDENTITY', 'ADDRESS_PROOF', 'BANK_ACCOUNT')),
+    CONSTRAINT ck_host_verifications_status CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'EXPIRED')),
+    CONSTRAINT ck_host_verifications_review CHECK (status IN ('PENDING', 'EXPIRED') OR reviewed_at IS NOT NULL),
+    CONSTRAINT ck_host_verifications_reject CHECK (status <> 'REJECTED' OR rejection_reason IS NOT NULL),
+    INDEX ix_host_verifications_host (host_profile_id, verification_type, status),
+    INDEX ix_host_verifications_queue (status, submitted_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;

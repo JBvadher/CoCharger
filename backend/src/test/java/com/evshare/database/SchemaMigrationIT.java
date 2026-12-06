@@ -1,0 +1,432 @@
+package com.evshare.database;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+/**
+ * Applies all Flyway migrations to a real MySQL 8 (Testcontainers) and checks the
+ * structural conventions and the integrity constraints of the initial schema
+ * (docs/database-design.md). Each test runs in a rolled-back transaction.
+ * Skipped without Docker.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Testcontainers(disabledWithoutDocker = true)
+@Transactional
+class SchemaMigrationIT {
+
+    @Container
+    @ServiceConnection
+    static MySQLContainer mysql = new MySQLContainer("mysql:8.4");
+
+    static final List<String> TABLES = List.of(
+            "roles", "users", "user_roles", "user_profiles", "addresses", "connector_types", "vehicles",
+            "vehicle_connectors", "host_profiles", "host_verifications", "amenities", "chargers",
+            "charger_connectors", "charger_images", "charger_amenities", "charger_pricing", "availability_rules",
+            "charger_blocked_periods", "commission_rules", "system_settings", "bookings", "booking_holds",
+            "booking_status_history", "booking_price_items", "payments", "refunds", "host_payouts",
+            "host_earnings", "reviews", "conversations", "messages", "notifications", "admin_audit_logs");
+
+    static final List<String> APPEND_ONLY = List.of("booking_status_history", "admin_audit_logs");
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    long driverId;
+    long hostUserId;
+    long hostProfileId;
+    long chargerId;
+    long vehicleId;
+    long pricingId;
+    long commissionRuleId;
+
+    // ---------------------------------------------------------------- structure
+
+    @Test
+    void allMigrationsAppliedSuccessfully() {
+        List<Map<String, Object>> history = jdbc.queryForList(
+                "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
+        assertThat(history).hasSize(10);
+        assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
+    }
+
+    @Test
+    void everyTableExistsAsInnoDbUtf8mb4() {
+        List<Map<String, Object>> tables = jdbc.queryForList("""
+                SELECT table_name AS name, engine, table_collation AS coll FROM information_schema.tables
+                 WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'""");
+        assertThat(tables).extracting(t -> t.get("name")).containsExactlyInAnyOrderElementsOf(TABLES);
+        assertThat(tables).allSatisfy(t -> {
+            assertThat(t.get("engine")).isEqualTo("InnoDB");
+            assertThat(t.get("coll")).isEqualTo("utf8mb4_0900_ai_ci");
+        });
+    }
+
+    @Test
+    void timestampColumnsArePresentAndUseDatetime6() {
+        for (String table : TABLES) {
+            List<String> columns = columnsOf(table);
+            assertThat(columns).as(table).contains("created_at");
+            if (APPEND_ONLY.contains(table)) {
+                assertThat(columns).as(table + " is append-only").doesNotContain("updated_at");
+            } else {
+                assertThat(columns).as(table).contains("updated_at");
+            }
+        }
+        Integer wrongTimeTypes = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns
+                 WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'
+                   AND (data_type IN ('timestamp', 'date', 'time')
+                        OR (data_type = 'datetime' AND datetime_precision <> 6))""", Integer.class);
+        assertThat(wrongTimeTypes).isZero();
+    }
+
+    @Test
+    void noFloatingPointColumnsAndMoneyIsDecimal() {
+        Integer floats = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns
+                 WHERE table_schema = DATABASE() AND data_type IN ('float', 'double', 'real')""", Integer.class);
+        assertThat(floats).isZero();
+        List<Map<String, Object>> money = jdbc.queryForList("""
+                SELECT table_name, column_name, column_type FROM information_schema.columns
+                 WHERE table_schema = DATABASE()
+                   AND (column_name LIKE '%amount' OR column_name IN ('hourly_rate', 'minimum_price'))""");
+        assertThat(money).isNotEmpty().allSatisfy(c -> assertThat(c.get("column_type")).isEqualTo("decimal(12,2)"));
+    }
+
+    @Test
+    void financialTablesNeverCascadeDeletes() {
+        Integer cascades = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.referential_constraints
+                 WHERE constraint_schema = DATABASE() AND delete_rule <> 'RESTRICT'
+                   AND table_name IN ('bookings', 'booking_holds', 'booking_status_history', 'booking_price_items',
+                                      'payments', 'refunds', 'host_earnings', 'host_payouts', 'reviews',
+                                      'admin_audit_logs', 'charger_pricing', 'commission_rules')""",
+                Integer.class);
+        assertThat(cascades).isZero();
+    }
+
+    @Test
+    void bookingOverlapQueryUsesTheOverlapIndex() {
+        List<Map<String, Object>> plan = jdbc.queryForList("""
+                EXPLAIN SELECT COUNT(*) FROM bookings b
+                 WHERE b.charger_id = 1 AND b.start_at < '2027-01-01 12:00:00' AND b.end_at > '2027-01-01 10:00:00'
+                   AND b.status IN ('CONFIRMED', 'IN_PROGRESS', 'PENDING_PAYMENT')""");
+        assertThat(String.valueOf(plan.getFirst().get("possible_keys"))).contains("ix_bookings_overlap");
+    }
+
+    // ---------------------------------------------------------------- seed data
+
+    @Test
+    void referenceDataIsSeeded() {
+        assertThat(jdbc.queryForList("SELECT code FROM roles", String.class))
+                .containsExactlyInAnyOrder("DRIVER", "HOST", "ADMIN");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM connector_types", Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM amenities", Integer.class)).isEqualTo(10);
+        assertThat(jdbc.queryForObject(
+                "SELECT rate_percent FROM commission_rules WHERE scope = 'GLOBAL' AND effective_to IS NULL",
+                BigDecimal.class)).isEqualByComparingTo("12.00");
+        assertThat(setting("booking.hold_minutes")).isEqualTo("10");
+        assertThat(setting("booking.slot_minutes")).isEqualTo("30");
+        assertThat(setting("cancellation.full_refund_min_hours")).isEqualTo("24");
+        assertThat(setting("cancellation.partial_refund_min_hours")).isEqualTo("2");
+        assertThat(setting("cancellation.partial_refund_percent")).isEqualTo("50.00");
+    }
+
+    // ---------------------------------------------------------------- full graph
+
+    @BeforeEach
+    void createBaseGraph() {
+        driverId = insertUser("driver@example.com");
+        hostUserId = insertUser("host@example.com");
+        jdbc.update("INSERT INTO user_profiles (user_id, full_name, phone_e164) VALUES (?, 'Asha Driver', '+919876543210')",
+                driverId);
+        jdbc.update("""
+                INSERT INTO host_profiles (user_id, display_name, status, terms_accepted_at, activated_at,
+                                           payout_account_last4)
+                VALUES (?, 'Ravi', 'ACTIVE', NOW(6), NOW(6), '4321')""", hostUserId);
+        hostProfileId = lastId();
+        jdbc.update("""
+                INSERT INTO addresses (user_id, address_type, line1, city, postal_code, latitude, longitude)
+                VALUES (?, 'CHARGER_SITE', '12 MG Road', 'Bengaluru', '560001', 12.975000, 77.605000)""", hostUserId);
+        long addressId = lastId();
+        jdbc.update("""
+                INSERT INTO chargers (host_profile_id, address_id, title, charger_type, power_kw, parking_type,
+                                      public_latitude, public_longitude, status, published)
+                VALUES (?, ?, 'Driveway Type 2 charger', 'AC', 7.4, 'DRIVEWAY', 12.978100, 77.601900, 'APPROVED', TRUE)""",
+                hostProfileId, addressId);
+        chargerId = lastId();
+        jdbc.update("INSERT INTO charger_connectors (charger_id, connector_type) VALUES (?, 'TYPE_2')", chargerId);
+        jdbc.update("INSERT INTO availability_rules (charger_id, day_of_week, start_minute, end_minute) VALUES (?, 1, 480, 1440)",
+                chargerId);
+        jdbc.update("""
+                INSERT INTO charger_pricing (charger_id, currency, hourly_rate, minimum_price, effective_from)
+                VALUES (?, 'INR', 80.00, NULL, NOW(6))""", chargerId);
+        pricingId = lastId();
+        jdbc.update("INSERT INTO vehicles (user_id, make, model, is_default) VALUES (?, 'Tata', 'Nexon EV', TRUE)", driverId);
+        vehicleId = lastId();
+        jdbc.update("INSERT INTO vehicle_connectors (vehicle_id, connector_type) VALUES (?, 'TYPE_2')", vehicleId);
+        commissionRuleId = jdbc.queryForObject(
+                "SELECT id FROM commission_rules WHERE scope = 'GLOBAL' AND effective_to IS NULL", Long.class);
+    }
+
+    @Test
+    void completeBookingLifecycleGraphIsAccepted() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        jdbc.update("INSERT INTO booking_holds (booking_id, expires_at) VALUES (?, NOW(6) + INTERVAL 10 MINUTE)", bookingId);
+        jdbc.update("""
+                INSERT INTO booking_price_items (booking_id, item_type, description, quantity, unit_amount, amount)
+                VALUES (?, 'TIME_CHARGE', '2 h at 80.00/h', 2.00, 80.00, 160.00)""", bookingId);
+        jdbc.update("""
+                INSERT INTO booking_status_history (booking_id, from_status, to_status, actor_type, changed_by_user_id)
+                VALUES (?, NULL, 'PENDING_PAYMENT', 'DRIVER', ?)""", bookingId, driverId);
+        jdbc.update("""
+                INSERT INTO payments (booking_id, provider, provider_order_id, provider_payment_id, amount, currency,
+                                      status, verification_source, verified_at, idempotency_key)
+                VALUES (?, 'RAZORPAY', 'order_1', 'pay_1', 160.00, 'INR', 'SUCCEEDED', 'WEBHOOK', NOW(6), 'pay-key-1')""",
+                bookingId);
+        long paymentId = lastId();
+        jdbc.update("UPDATE booking_holds SET released_at = NOW(6), release_reason = 'CONFIRMED' WHERE booking_id = ?",
+                bookingId);
+        jdbc.update("UPDATE bookings SET status = 'COMPLETED', completed_at = NOW(6) WHERE id = ?", bookingId);
+        jdbc.update("""
+                INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, payment_id, currency, gross_amount,
+                                           commission_rate, commission_amount, net_amount)
+                VALUES (?, ?, 'BOOKING_PAYMENT', ?, 'INR', 160.00, 12.00, 19.20, 140.80)""",
+                hostProfileId, bookingId, paymentId);
+        long earningId = lastId();
+        jdbc.update("""
+                INSERT INTO refunds (payment_id, amount, currency, refund_percent, reason_code, status,
+                                     idempotency_key, processed_at)
+                VALUES (?, 80.00, 'INR', 50.00, 'ISSUE_RESOLUTION', 'SUCCEEDED', 'refund-key-1', NOW(6))""", paymentId);
+        long refundId = lastId();
+        jdbc.update("""
+                INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, refund_id, currency, gross_amount,
+                                           commission_rate, commission_amount, net_amount)
+                VALUES (?, ?, 'REFUND_ADJUSTMENT', ?, 'INR', -80.00, 12.00, -9.60, -70.40)""",
+                hostProfileId, bookingId, refundId);
+        jdbc.update("""
+                INSERT INTO host_payouts (host_profile_id, amount, currency, external_reference, paid_at, recorded_by_user_id)
+                VALUES (?, 70.40, 'INR', 'UTR123', NOW(6), ?)""", hostProfileId, driverId);
+        long payoutId = lastId();
+        jdbc.update("UPDATE host_earnings SET status = 'PAID_OUT', payout_id = ? WHERE booking_id = ?", payoutId, bookingId);
+        jdbc.update("INSERT INTO reviews (booking_id, charger_id, rating, comment) VALUES (?, ?, 5, 'Great host')",
+                bookingId, chargerId);
+        jdbc.update("""
+                INSERT INTO conversations (charger_id, booking_id, driver_user_id, host_user_id)
+                VALUES (?, ?, ?, ?)""", chargerId, bookingId, driverId, hostUserId);
+        jdbc.update("INSERT INTO messages (conversation_id, sender_user_id, body) VALUES (?, ?, 'On my way')",
+                lastId(), driverId);
+        jdbc.update("""
+                INSERT INTO notifications (user_id, channel, template_code, payload, dedupe_key)
+                VALUES (?, 'EMAIL', 'BOOKING_CONFIRMED', JSON_OBJECT('bookingId', ?), 'BOOKING_CONFIRMED:1')""",
+                driverId, bookingId);
+        jdbc.update("""
+                INSERT INTO admin_audit_logs (actor_user_id, action, target_type, target_id, reason, details)
+                VALUES (?, 'PAYOUT_RECORDED', 'HOST_PAYOUT', ?, 'Weekly payout', JSON_OBJECT('amount', '70.40'))""",
+                driverId, payoutId);
+
+        BigDecimal net = jdbc.queryForObject("SELECT SUM(net_amount) FROM host_earnings WHERE booking_id = ?",
+                BigDecimal.class, bookingId);
+        assertThat(net).isEqualByComparingTo("70.40");
+        assertThat(earningId).isPositive();
+    }
+
+    // ---------------------------------------------------------------- constraints
+
+    @Test
+    void emailIsUniqueCaseInsensitively() {
+        assertRejected("INSERT INTO users (email) VALUES ('DRIVER@example.com')");
+    }
+
+    @Test
+    void softDeletedUserNeedsDeletedStatus() {
+        assertRejected("UPDATE users SET deleted_at = NOW(6) WHERE id = " + driverId);
+        jdbc.update("UPDATE users SET status = 'DELETED', deleted_at = NOW(6), email = 'deleted-1@invalid' WHERE id = ?",
+                driverId);
+    }
+
+    @Test
+    void onlyOneLiveDefaultVehiclePerUser() {
+        assertRejected("INSERT INTO vehicles (user_id, make, model, is_default) VALUES (" + driverId + ", 'MG', 'ZS EV', TRUE)");
+        jdbc.update("UPDATE vehicles SET deleted_at = NOW(6) WHERE id = ?", vehicleId);
+        jdbc.update("INSERT INTO vehicles (user_id, make, model, is_default) VALUES (?, 'MG', 'ZS EV', TRUE)", driverId);
+    }
+
+    @Test
+    void unknownConnectorTypeIsRejected() {
+        assertRejected("INSERT INTO vehicle_connectors (vehicle_id, connector_type) VALUES (" + vehicleId + ", 'TYPE_9')");
+    }
+
+    @Test
+    void onlyApprovedChargersCanBePublished() {
+        assertRejected("UPDATE chargers SET status = 'PENDING_APPROVAL' WHERE id = " + chargerId);
+        jdbc.update("UPDATE chargers SET status = 'PENDING_APPROVAL', published = FALSE WHERE id = ?", chargerId);
+    }
+
+    @Test
+    void onlyOneCurrentPricePerCharger() {
+        assertRejected("INSERT INTO charger_pricing (charger_id, hourly_rate, effective_from) VALUES ("
+                + chargerId + ", 90.00, NOW(6))");
+        jdbc.update("UPDATE charger_pricing SET effective_to = NOW(6) + INTERVAL 1 SECOND WHERE id = ?", pricingId);
+        jdbc.update("INSERT INTO charger_pricing (charger_id, hourly_rate, effective_from) VALUES (?, 90.00, NOW(6))",
+                chargerId);
+    }
+
+    @Test
+    void availabilityRulesUseHalfHourSteps() {
+        assertRejected("INSERT INTO availability_rules (charger_id, day_of_week, start_minute, end_minute) VALUES ("
+                + chargerId + ", 2, 485, 600)");
+        assertRejected("INSERT INTO availability_rules (charger_id, day_of_week, start_minute, end_minute) VALUES ("
+                + chargerId + ", 8, 0, 600)");
+    }
+
+    @Test
+    void onlyOneCurrentGlobalCommissionRule() {
+        assertRejected("INSERT INTO commission_rules (scope, rate_percent, effective_from) VALUES ('GLOBAL', 10.00, NOW(6))");
+        assertRejected("INSERT INTO commission_rules (scope, host_profile_id, rate_percent, effective_from) VALUES ('GLOBAL', "
+                + hostProfileId + ", 10.00, NOW(6))");
+        jdbc.update("INSERT INTO commission_rules (scope, host_profile_id, rate_percent, effective_from) VALUES ('HOST', ?, 10.00, NOW(6))",
+                hostProfileId);
+    }
+
+    @Test
+    void bookingReferenceTimesAndIdempotencyAreEnforced() {
+        insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        assertThatThrownBy(() -> insertBooking("EVS-ABC0I1", "2027-01-05 10:00:00", "2027-01-05 11:00:00", "key-2"))
+                .as("ambiguous characters").isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> insertBooking("EVS-XYZ234", "2027-01-05 10:15:00", "2027-01-05 11:00:00", "key-3"))
+                .as("not on a 30-minute boundary").isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> insertBooking("EVS-XYZ235", "2027-01-05 11:00:00", "2027-01-05 10:00:00", "key-4"))
+                .as("end before start").isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> insertBooking("EVS-XYZ236", "2027-01-06 10:00:00", "2027-01-06 11:00:00", "key-1"))
+                .as("duplicate idempotency key").isInstanceOf(DataAccessException.class);
+    }
+
+    @Test
+    void cancelledBookingNeedsCancellationTimestamp() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        assertRejected("UPDATE bookings SET status = 'CANCELLED_BY_DRIVER' WHERE id = " + bookingId);
+        jdbc.update("UPDATE bookings SET status = 'CANCELLED_BY_DRIVER', cancelled_at = NOW(6) WHERE id = ?", bookingId);
+    }
+
+    @Test
+    void reviewMustMatchTheBookingsChargerAndBeUnique() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        jdbc.update("""
+                INSERT INTO chargers (host_profile_id, address_id, title, charger_type, power_kw, parking_type,
+                                      public_latitude, public_longitude)
+                SELECT host_profile_id, address_id, 'Second unit', 'AC', 3.3, 'DRIVEWAY', 12.9, 77.6 FROM chargers WHERE id = ?""",
+                chargerId);
+        long otherCharger = lastId();
+        assertRejected("INSERT INTO reviews (booking_id, charger_id, rating) VALUES (" + bookingId + ", " + otherCharger + ", 4)");
+        assertRejected("INSERT INTO reviews (booking_id, charger_id, rating) VALUES (" + bookingId + ", " + chargerId + ", 6)");
+        jdbc.update("INSERT INTO reviews (booking_id, charger_id, rating) VALUES (?, ?, 4)", bookingId, chargerId);
+        assertRejected("INSERT INTO reviews (booking_id, charger_id, rating) VALUES (" + bookingId + ", " + chargerId + ", 5)");
+    }
+
+    @Test
+    void paymentsNeedVerificationBeforeSuccessAndPositiveAmounts() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        assertRejected("INSERT INTO payments (booking_id, provider, provider_order_id, amount, currency, status, idempotency_key)"
+                + " VALUES (" + bookingId + ", 'RAZORPAY', 'order_9', 160.00, 'INR', 'SUCCEEDED', 'k9')");
+        assertRejected("INSERT INTO payments (booking_id, provider, provider_order_id, amount, currency, idempotency_key)"
+                + " VALUES (" + bookingId + ", 'RAZORPAY', 'order_9', -1.00, 'INR', 'k9')");
+        assertRejected("INSERT INTO payments (booking_id, provider, provider_order_id, amount, currency, idempotency_key)"
+                + " VALUES (" + bookingId + ", 'PAYPAL', 'order_9', 160.00, 'INR', 'k9')");
+    }
+
+    @Test
+    void earningsMustBalanceAndComeFromAPayment() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        jdbc.update("""
+                INSERT INTO payments (booking_id, provider, provider_order_id, provider_payment_id, amount, currency,
+                                      status, verification_source, verified_at, idempotency_key)
+                VALUES (?, 'FAKE', 'order_1', 'pay_1', 160.00, 'INR', 'SUCCEEDED', 'API_FETCH', NOW(6), 'pk')""", bookingId);
+        long paymentId = lastId();
+        assertRejected("INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, payment_id, currency, gross_amount,"
+                + " commission_rate, commission_amount, net_amount) VALUES (" + hostProfileId + ", " + bookingId
+                + ", 'BOOKING_PAYMENT', " + paymentId + ", 'INR', 160.00, 12.00, 19.20, 150.00)");
+        assertRejected("INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, currency, gross_amount,"
+                + " commission_rate, commission_amount, net_amount) VALUES (" + hostProfileId + ", " + bookingId
+                + ", 'BOOKING_PAYMENT', 'INR', 160.00, 12.00, 19.20, 140.80)");
+        jdbc.update("""
+                INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, payment_id, currency, gross_amount,
+                                           commission_rate, commission_amount, net_amount)
+                VALUES (?, ?, 'BOOKING_PAYMENT', ?, 'INR', 160.00, 12.00, 19.20, 140.80)""", hostProfileId, bookingId, paymentId);
+        assertRejected("INSERT INTO host_earnings (host_profile_id, booking_id, entry_type, payment_id, currency, gross_amount,"
+                + " commission_rate, commission_amount, net_amount) VALUES (" + hostProfileId + ", " + bookingId
+                + ", 'BOOKING_PAYMENT', " + paymentId + ", 'INR', 160.00, 12.00, 19.20, 140.80)");
+        assertRejected("UPDATE host_earnings SET status = 'PAID_OUT' WHERE payment_id = " + paymentId);
+    }
+
+    @Test
+    void holdReleaseNeedsReasonAndFinancialRowsCannotBeDeletedThroughParents() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        jdbc.update("INSERT INTO booking_holds (booking_id, expires_at) VALUES (?, NOW(6))", bookingId);
+        assertRejected("UPDATE booking_holds SET released_at = NOW(6) WHERE booking_id = " + bookingId);
+        assertRejected("INSERT INTO booking_holds (booking_id, expires_at) VALUES (" + bookingId + ", NOW(6))");
+        assertRejected("DELETE FROM chargers WHERE id = " + chargerId);
+        assertRejected("DELETE FROM users WHERE id = " + driverId);
+    }
+
+    @Test
+    void invalidPhoneAndJsonPayloadsAreRejected() {
+        assertRejected("UPDATE user_profiles SET phone_e164 = '98765' WHERE user_id = " + driverId);
+        assertRejected("INSERT INTO notifications (user_id, channel, template_code, payload) VALUES ("
+                + driverId + ", 'EMAIL', 'X', JSON_ARRAY(1))");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private long insertUser(String email) {
+        jdbc.update("INSERT INTO users (email, password_hash, status, email_verified_at) VALUES (?, 'x', 'ACTIVE', NOW(6))",
+                email);
+        return lastId();
+    }
+
+    private long insertBooking(String reference, String start, String end, String idempotencyKey) {
+        jdbc.update("""
+                INSERT INTO bookings (reference, charger_id, driver_user_id, vehicle_id, connector_type, vehicle_label,
+                                      start_at, end_at, currency, total_amount, charger_pricing_id, commission_rule_id,
+                                      cancel_full_refund_min_hours, cancel_partial_refund_min_hours,
+                                      cancel_partial_refund_percent, idempotency_key)
+                VALUES (?, ?, ?, ?, 'TYPE_2', 'Tata Nexon EV', ?, ?, 'INR', 160.00, ?, ?, 24, 2, 50.00, ?)""",
+                reference, chargerId, driverId, vehicleId, start, end, pricingId, commissionRuleId, idempotencyKey);
+        return lastId();
+    }
+
+    private long lastId() {
+        return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+    }
+
+    private String setting(String key) {
+        return jdbc.queryForObject("SELECT setting_value FROM system_settings WHERE setting_key = ?", String.class, key);
+    }
+
+    private List<String> columnsOf(String table) {
+        return jdbc.queryForList("""
+                SELECT column_name FROM information_schema.columns
+                 WHERE table_schema = DATABASE() AND table_name = ?""", String.class, table);
+    }
+
+    private void assertRejected(String sql) {
+        assertThatThrownBy(() -> jdbc.update(sql)).as(sql).isInstanceOf(DataAccessException.class);
+    }
+}

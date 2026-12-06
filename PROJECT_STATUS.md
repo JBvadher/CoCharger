@@ -4,7 +4,7 @@ _Last updated: 2026-12-06_
 
 ## Current phase
 
-**Phase 2 – Project scaffolding: complete.** Frontend and backend skeletons build, test and run; no business modules yet.
+**Phase 3 – Initial database schema: complete.** Flyway migrations V1–V10 create the full MySQL schema (33 tables) and reference data; validated against real MySQL. No Java entities or business logic yet.
 
 ## Completed prompts
 
@@ -91,6 +91,44 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Spring Boot 4.1.3 chosen (latest 4.1.x; 4.2.0 exists but architecture fixed 4.1). TypeScript 7.0.2 (current stable).
 - Starters not yet needed (mail, thymeleaf, oauth2-resource-server, springdoc, imageio-webp), `leaflet` and ESLint are deferred to the phases that use them.
 
+### Prompt 4 – Initial MySQL database schema (2026-12-06)
+
+**Scope:** Normalized MySQL 8 / InnoDB schema for users, roles, user profiles, addresses, vehicles, host profiles, host verification, charger listings, connectors, images, amenities, pricing, availability rules, blocked dates, booking holds, bookings, booking status history, booking price breakdown, payments, refunds, host earnings, host payouts, commission rules, reviews, notifications, conversations, messages, admin audit logs and system settings, as Flyway migrations run by the backend. No Java business logic. No destructive migrations.
+
+**Files created**
+- `backend/src/main/resources/db/migration/`: `V1__users_profiles_addresses_vehicles.sql`, `V2__host_profiles_and_verification.sql`, `V3__charger_listings.sql`, `V4__commission_rules_and_system_settings.sql`, `V5__bookings.sql`, `V6__payments_and_refunds.sql`, `V7__host_earnings_and_payouts.sql`, `V8__reviews_messaging_notifications.sql`, `V9__admin_audit_logs.sql`, `V10__seed_reference_data.sql`.
+- `backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` – 23 Testcontainers tests of structure, seed data and constraints.
+- `docs/database-design.md` – conventions, migration map, Mermaid ER diagram, per-table purpose/constraints/indexes, overlap query with holds, deletion and integrity policy, seed data, operations, differences from architecture §4, deferred tables, validation.
+- `docs/database-er-diagram.svg`, `docs/database-er-diagram.png` – ER diagram rendered from the Mermaid source with Mermaid 11.
+
+**Files modified**
+- `docs/architecture.md` – §4.2 points to database-design.md as authoritative; §4.3, §7.1, §7.3, §13 use `booking_holds` instead of `bookings.hold_expires_at`.
+- `project_details.md` – current state, docs table, folder structure, §4 now describes the implemented schema, implemented functionality.
+- `database/README.md`, `README.md` – migration status and doc links.
+- `PROJECT_STATUS.md` – this entry.
+- Removed `backend/src/main/resources/db/migration/.gitkeep` (folder now has files).
+
+**Dependencies added/changed:** none. **APIs created/changed:** none.
+
+**Database changes**
+- 33 tables, 60 foreign keys, 89 CHECK constraints, 126 indexes (incl. PK/unique). All InnoDB, `utf8mb4_0900_ai_ci`, UTC `DATETIME(6)`, money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`, `created_at`/`updated_at` (append-only logs: `created_at` only), `version` on mutable aggregates.
+- Seed data only: roles DRIVER/HOST/ADMIN, 8 connector types, 10 amenities, GLOBAL commission 12.00%, 21 platform settings matching the decided defaults (10-min hold, 30-min slots, refunds 24 h/2 h/50%, 7-day earnings hold, …). No users or business data.
+- Design decisions (all documented in database-design.md §9): payment hold in its own `booking_holds` table (overlap query updated); `payments` + `refunds` instead of one `payment_transactions` table; price and commission history tables referenced by bookings as immutable snapshots; exact address and coordinates in `addresses` (private), only obfuscated coordinates on `chargers`; partial unique rules via generated marker columns; composite FKs so reviews/conversations always match the booking's charger; no triggers (no extra MySQL privileges needed).
+- Deferred to their phases: `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances`, `payment_webhook_events`, `issues`, `review_reports`.
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify`: BUILD SUCCESS. Unit tests 7/7 passed (GlobalExceptionHandlerTest 5, RequestIdFilterTest 2). Integration tests 25/25 passed against MySQL 8.4 in Testcontainers: `SchemaMigrationIT` 23 (10 migrations successful; table set, engine and collation; timestamp types and audit columns; no FLOAT/DOUBLE and all amounts DECIMAL(12,2); no cascade on financial tables; overlap query can use `ix_bookings_overlap`; seed data; full booking→payment→earnings→refund→payout→review→conversation→notification→audit graph accepted; 20+ invalid writes rejected) and `EvShareApplicationIT` 2 (Hibernate `validate` + health still pass with the schema).
+- First run of the new IT failed to start because `webEnvironment = NONE` cannot build the existing `SecurityFilterChain`; switched to the default mock web environment. One assertion fixed (`flyway_schema_history.success` is read as Boolean).
+- Manual: the packaged app (`java -jar target/evshare.jar`, dev profile) migrated a standalone MySQL 8.4.7 (UTC, READ-COMMITTED) as the non-root `evshare` user: "Successfully applied 10 migrations … now at version v10", health UP; second start "Schema is up to date. No migration necessary."
+- Manual: the ten SQL files applied in order with the `mysql` client to MySQL 8.0.46 without errors (33 tables, 21 settings).
+- Frontend not touched; not re-run.
+
+**Known limitations**
+- Rules that span rows cannot be enforced by MySQL constraints without triggers and are left to services: booking overlap (charger-row lock, architecture §7.3), non-overlapping weekly windows, refund total ≤ payment, price items summing to the booking total, discoverability across user/host/charger status.
+- `charger_pricing` and `commission_rules` rows are immutable by convention (services must close and insert, never update a referenced row).
+- Messaging tables exist but messaging is not an MVP feature yet.
+- Verified on Linux only (Docker MySQL); the SQL uses no OS-specific features.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -101,4 +139,4 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 ## Next prompt
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 3: authentication and user accounts only. Add the first Flyway migration (`users`, `user_roles`, `refresh_tokens`), the `user` and `auth` modules: register (driver by default, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/database-design.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 4: authentication and user accounts only. The `users`, `roles`, `user_roles` and `user_profiles` tables already exist (V1); add migration `V11` for `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens` and `terms_acceptances` (additive only). Implement JPA entities for those tables and the `user` and `auth` modules: register (DRIVER role and `user_profiles` row, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout using the `auth.*` settings, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, docs/database-design.md, project_details.md and PROJECT_STATUS.md and commit.

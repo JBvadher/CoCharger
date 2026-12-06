@@ -1,0 +1,70 @@
+-- EVShare initial schema, part 6: payments and refunds (provider ledger).
+-- Rows change status only from verified provider responses or signed webhooks
+-- (BR-PAY-05, BR-REF-03). Financial rows are never deleted.
+
+CREATE TABLE payments (
+    id                  BIGINT        NOT NULL AUTO_INCREMENT,
+    booking_id          BIGINT        NOT NULL,
+    provider            VARCHAR(32)   NOT NULL COMMENT 'RAZORPAY, or FAKE in dev/test',
+    provider_order_id   VARCHAR(64)   NOT NULL,
+    provider_payment_id VARCHAR(64)   NULL     COMMENT 'Set once the provider reports a payment',
+    amount              DECIMAL(12,2) NOT NULL,
+    currency            CHAR(3)       NOT NULL,
+    status              VARCHAR(16)   NOT NULL DEFAULT 'CREATED',
+    method              VARCHAR(32)   NULL     COMMENT 'card, upi, netbanking ... as reported by provider',
+    verification_source VARCHAR(16)   NULL     COMMENT 'How SUCCEEDED was verified',
+    verified_at         DATETIME(6)   NULL,
+    failure_code        VARCHAR(64)   NULL,
+    failure_reason      VARCHAR(500)  NULL,
+    idempotency_key     VARCHAR(64)   NOT NULL,
+    version             BIGINT        NOT NULL DEFAULT 0,
+    created_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at          DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT pk_payments PRIMARY KEY (id),
+    CONSTRAINT uk_payments_order UNIQUE (provider, provider_order_id),
+    CONSTRAINT uk_payments_payment UNIQUE (provider, provider_payment_id),
+    CONSTRAINT uk_payments_idempotency UNIQUE (idempotency_key),
+    CONSTRAINT fk_payments_booking FOREIGN KEY (booking_id) REFERENCES bookings (id) ON DELETE RESTRICT,
+    CONSTRAINT ck_payments_provider CHECK (provider IN ('RAZORPAY', 'FAKE')),
+    CONSTRAINT ck_payments_status CHECK (status IN ('CREATED', 'SUCCEEDED', 'FAILED', 'FLAGGED')),
+    CONSTRAINT ck_payments_amount CHECK (amount > 0),
+    CONSTRAINT ck_payments_currency CHECK (currency REGEXP '^[A-Z]{3}$'),
+    CONSTRAINT ck_payments_verification CHECK (verification_source IS NULL OR verification_source IN ('CLIENT_SIGNATURE', 'WEBHOOK', 'API_FETCH')),
+    CONSTRAINT ck_payments_succeeded CHECK (
+        status NOT IN ('SUCCEEDED', 'FLAGGED')
+        OR (provider_payment_id IS NOT NULL AND verified_at IS NOT NULL AND verification_source IS NOT NULL)),
+    INDEX ix_payments_booking (booking_id, status),
+    INDEX ix_payments_reconciliation (status, created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
+
+CREATE TABLE refunds (
+    id                   BIGINT        NOT NULL AUTO_INCREMENT,
+    payment_id           BIGINT        NOT NULL,
+    provider_refund_id   VARCHAR(64)   NULL,
+    amount               DECIMAL(12,2) NOT NULL,
+    currency             CHAR(3)       NOT NULL,
+    refund_percent       DECIMAL(5,2)  NULL COMMENT 'Policy percentage applied, NULL for admin-chosen amounts',
+    reason_code          VARCHAR(32)   NOT NULL,
+    reason_note          VARCHAR(1000) NULL,
+    status               VARCHAR(16)   NOT NULL DEFAULT 'PENDING',
+    requested_by_user_id BIGINT        NULL COMMENT 'NULL = system (automatic refund)',
+    idempotency_key      VARCHAR(64)   NOT NULL COMMENT 'Sent to the provider (BR-REF-03)',
+    processed_at         DATETIME(6)   NULL,
+    failure_reason       VARCHAR(500)  NULL,
+    version              BIGINT        NOT NULL DEFAULT 0,
+    created_at           DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at           DATETIME(6)   NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT pk_refunds PRIMARY KEY (id),
+    CONSTRAINT uk_refunds_idempotency UNIQUE (idempotency_key),
+    CONSTRAINT uk_refunds_provider_ref UNIQUE (payment_id, provider_refund_id),
+    CONSTRAINT fk_refunds_payment FOREIGN KEY (payment_id) REFERENCES payments (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_refunds_requested_by FOREIGN KEY (requested_by_user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT ck_refunds_amount CHECK (amount > 0),
+    CONSTRAINT ck_refunds_percent CHECK (refund_percent IS NULL OR refund_percent BETWEEN 0 AND 100),
+    CONSTRAINT ck_refunds_currency CHECK (currency REGEXP '^[A-Z]{3}$'),
+    CONSTRAINT ck_refunds_reason CHECK (reason_code IN ('DRIVER_CANCELLATION', 'HOST_CANCELLATION', 'ADMIN_CANCELLATION',
+                                                         'LATE_PAYMENT', 'AMOUNT_MISMATCH', 'ISSUE_RESOLUTION')),
+    CONSTRAINT ck_refunds_status CHECK (status IN ('PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED')),
+    CONSTRAINT ck_refunds_processed CHECK (status NOT IN ('SUCCEEDED', 'FAILED') OR processed_at IS NOT NULL),
+    INDEX ix_refunds_status (status, created_at)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;

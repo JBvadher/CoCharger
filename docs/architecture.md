@@ -317,7 +317,9 @@ flowchart TD
 
 ### 4.2 Table groups
 
-Full column definitions will be written in the first migration of each module. The planned tables and their ownership:
+> **Implemented:** the initial schema (Flyway `V1`–`V10`) is documented in [database-design.md](database-design.md), which supersedes the planned table list and constraints below (differences: database-design.md §9).
+
+The originally planned tables and their ownership:
 
 | Module | Tables |
 |---|---|
@@ -363,7 +365,7 @@ erDiagram
 | `bookings` | `UNIQUE(reference)` | FR-BOOK-08 |
 | `bookings` | `UNIQUE(driver_id, idempotency_key)` | Duplicate submission returns same booking (E35) |
 | `bookings` | `INDEX(charger_id, status, start_at, end_at)` | Overlap check inside the lock (§7) |
-| `bookings` | `INDEX(status, hold_expires_at)`, `INDEX(status, end_at)` | Expiry / no-show / auto-complete jobs |
+| `bookings` / `booking_holds` | `booking_holds INDEX(released_at, expires_at)`, `bookings INDEX(status, end_at)` | Expiry / no-show / auto-complete jobs (hold moved to `booking_holds`, see database-design.md) |
 | `payment_transactions` | `UNIQUE(provider, provider_ref)`, `UNIQUE(idempotency_key)` | One ledger row per provider payment/refund |
 | `webhook_events` | `UNIQUE(provider, provider_event_id)` | Webhook idempotency (BR-PAY-06) |
 | `earning_entries` | `UNIQUE(booking_id, entry_type)` | One primary earnings entry per booking (FR-PAY-04) |
@@ -475,7 +477,7 @@ sequenceDiagram
     B->>BK: POST /bookings (Idempotency-Key header)
     BK->>DB: BEGIN, lock driver row, lock charger row (FOR UPDATE)
     BK->>DB: re-validate + overlap query
-    BK->>DB: INSERT booking PENDING_PAYMENT, hold_expires_at = now + 10 min
+    BK->>DB: INSERT booking PENDING_PAYMENT + booking_holds row, expires_at = now + 10 min
     BK->>DB: COMMIT
     BK->>PG: createOrder(reference, total, currency)
     PG->>P: create order / payment intent
@@ -520,7 +522,8 @@ SELECT COUNT(*) FROM bookings
  WHERE charger_id = :chargerId
    AND start_at < :newEnd AND end_at > :newStart              -- BR-AVL-04 overlap test
    AND ( status IN ('CONFIRMED','IN_PROGRESS')
-         OR (status = 'PENDING_PAYMENT' AND hold_expires_at > :now) );
+         OR (status = 'PENDING_PAYMENT' AND EXISTS (SELECT 1 FROM booking_holds h
+              WHERE h.booking_id = bookings.id AND h.released_at IS NULL AND h.expires_at > :now)) );
 
 -- if 0: INSERT INTO bookings (...) VALUES (...);
 COMMIT;
@@ -532,7 +535,7 @@ Why it is correct: every code path that can create or extend occupation of a cha
 
 | Concern | Decision |
 |---|---|
-| Expired holds | The overlap query treats a `PENDING_PAYMENT` booking as blocking **only while `hold_expires_at > now`**. Correctness therefore never depends on the expiry job running on time; the job only tidies status to `EXPIRED`. |
+| Expired holds | The overlap query treats a `PENDING_PAYMENT` booking as blocking **only while its `booking_holds` row is unreleased and `expires_at > now`**. Correctness therefore never depends on the expiry job running on time; the job only tidies status to `EXPIRED`. |
 | Lock order (deadlock prevention) | Always `users` (driver) → `chargers` → `bookings`. Paths that start from a booking (payment confirmation, cancellation) read the booking's `charger_id` without a lock first, then lock in the standard order. |
 | Lock duration | Only DB work inside the lock: no provider, SMTP or geocoding calls. Target < 50 ms. `innodb_lock_wait_timeout` stays default (50 s); the service sets a 5 s query timeout and maps a lock timeout to `503 TRY_AGAIN`. |
 | Deadlock / lock-timeout safety net | MySQL deadlock (`1213`) or lock timeout (`1205`) → the transaction is retried once by the service; if it fails again, `409 SLOT_UNAVAILABLE`/`503 TRY_AGAIN`. |
@@ -720,7 +723,7 @@ Spring `@Scheduled` in the backend process (no external scheduler). Every job is
 
 | Job | Interval | Action | Rule |
 |---|---|---|---|
-| `BookingExpiryJob` | 1 min | `PENDING_PAYMENT` with `hold_expires_at <= now` → `EXPIRED` | FR-BOOK-04 |
+| `BookingExpiryJob` | 1 min | `PENDING_PAYMENT` whose unreleased hold has `expires_at <= now` → `EXPIRED` (hold released with reason `EXPIRED`) | FR-BOOK-04 |
 | `NoShowJob` | 5 min | `CONFIRMED` with `end_at <= now` → `NO_SHOW`; earnings stay `PENDING` → hold period starts | FR-SESS-05 |
 | `AutoCompleteJob` | 5 min | `IN_PROGRESS` with `end_at + 60 min <= now` → `COMPLETED` | FR-SESS-04 |
 | `EarningsReleaseJob` | 1 h | `PENDING` entries past hold period with no open issue → `AVAILABLE` | BR-EARN-03 |

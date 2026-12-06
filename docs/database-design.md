@@ -1,0 +1,497 @@
+# EVShare – Database Design
+
+| | |
+|---|---|
+| Document status | v1.0 – initial schema (Phase 3, 2026-12-06) |
+| Source of truth | Flyway migrations in `backend/src/main/resources/db/migration/` (`V1`–`V10`). This document explains them; if the two ever disagree, the SQL wins and this file must be corrected. |
+| Related | [architecture.md §4](architecture.md#4-database-architecture) (platform decisions), [business-rules.md](business-rules.md) (rules referenced as `BR-*`), [ER diagram (SVG)](database-er-diagram.svg) |
+
+This document supersedes the *planned* table list in architecture.md §4.2 and §4.3 (see §9 for the differences).
+
+## 1. Scope
+
+The initial schema creates **33 tables** covering the whole MVP domain: identity, host onboarding, charger listings, availability, pricing, bookings with payment holds, payments, refunds, host earnings and payouts, commission, reviews, messaging, notifications, audit and settings. It contains **no Java code**: entities, repositories and services are added module by module in later phases, and Hibernate (`ddl-auto: validate`) will then check them against these tables.
+
+Some purely technical tables belong to the phase that first needs them and are deliberately **not** in this schema (§10).
+
+## 2. Conventions
+
+| Topic | Convention |
+|---|---|
+| Engine / charset | InnoDB, `utf8mb4`, collation `utf8mb4_0900_ai_ci` declared on every table (case-insensitive comparisons, so `uk_users_email` is case-insensitive as BR-ACC-01 needs). |
+| Primary keys | `id BIGINT AUTO_INCREMENT`, named `pk_<table>`. Pure link tables (`user_roles`, `vehicle_connectors`, `charger_amenities`) use a composite PK; `user_profiles` shares the user's PK (1:1); `connector_types` uses its natural `code`. |
+| Names | `snake_case`, plural tables. Constraints: `pk_`, `fk_<table>_<target>`, `uk_`, `ck_`, indexes `ix_`. |
+| Time | Every instant is `DATETIME(6)` holding **UTC** (Java `Instant`). The JDBC URL forces the session time zone to UTC (`connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`) and Docker MySQL runs with `--default-time-zone=+00:00`, so `CURRENT_TIMESTAMP(6)` defaults are UTC too. No `TIMESTAMP` type (2038 limit, implicit zone conversion). Local wall-clock times exist only in `availability_rules` (minutes from local midnight + charger `time_zone`). |
+| Audit columns | `created_at` (default `CURRENT_TIMESTAMP(6)`) and `updated_at` (`ON UPDATE CURRENT_TIMESTAMP(6)`) on every table, **except** the two append-only logs `booking_status_history` and `admin_audit_logs`, which have only `created_at` because their rows are never changed. |
+| Money | `DECIMAL(12,2)` for every amount (`*_amount`, `hourly_rate`, `minimum_price`), `DECIMAL(5,2)` for percentages, `CHAR(3)` ISO 4217 currency next to every amount. Java `BigDecimal`, HALF_UP rounding (BR-PAY-01). No `FLOAT`/`DOUBLE` anywhere (checked by a test). |
+| Coordinates | `DECIMAL(9,6)` latitude/longitude. |
+| Enumerations | `VARCHAR` codes guarded by `CHECK (... IN (...))` rather than MySQL `ENUM`, so new values are an additive `ALTER ... CHECK` and Hibernate maps them with `@Enumerated(STRING)`. Extensible lists that admins may grow are lookup tables (`roles`, `connector_types`, `amenities`). |
+| Optimistic locking | `version BIGINT` on mutable aggregates: `users`, `host_profiles`, `chargers`, `commission_rules`, `system_settings`, `bookings`, `payments`, `refunds`, `host_earnings`. |
+| JSON | Only for free-form, never-queried payloads: `notifications.payload` (must be a JSON object) and `admin_audit_logs.details`. |
+| Migrations | Additive only. No `DROP`, `TRUNCATE`, destructive `ALTER` or data deletes. An applied migration is never edited; changes go into a new `V<n>__*.sql`. |
+
+### 2.1 Partial unique constraints
+
+MySQL has no `UNIQUE ... WHERE`. Where a rule says "only one *current/live* row", a `STORED` generated column is `1` for rows that count and `NULL` otherwise; a unique key over it ignores the `NULL` rows:
+
+| Table | Generated column | Unique key | Rule |
+|---|---|---|---|
+| `vehicles` | `default_marker = IF(is_default AND deleted_at IS NULL, 1, NULL)` | `(user_id, default_marker)` | One live default vehicle per user |
+| `charger_images` | `cover_marker = IF(is_cover, 1, NULL)` | `(charger_id, cover_marker)` | One cover photo per charger |
+| `charger_pricing` | `current_marker = IF(effective_to IS NULL, 1, NULL)` | `(charger_id, current_marker)` | One current price per charger |
+| `commission_rules` | `scope_key` + `current_marker` | `(scope_key, current_marker)` | One current rule per scope (global / host / charger) |
+
+The application never writes these columns; JPA entities simply do not map them.
+
+### 2.2 Composite foreign keys
+
+`bookings` has `UNIQUE (id, charger_id)`. `reviews` and `conversations` reference `bookings (id, charger_id)`, so the database guarantees that their `charger_id` is the booking's charger (a review cannot be attached to another listing).
+
+## 3. Migration files
+
+| File | Tables |
+|---|---|
+| `V1__users_profiles_addresses_vehicles.sql` | `roles`, `users`, `user_roles`, `user_profiles`, `addresses`, `connector_types`, `vehicles`, `vehicle_connectors` |
+| `V2__host_profiles_and_verification.sql` | `host_profiles`, `host_verifications` |
+| `V3__charger_listings.sql` | `amenities`, `chargers`, `charger_connectors`, `charger_images`, `charger_amenities`, `charger_pricing`, `availability_rules`, `charger_blocked_periods` |
+| `V4__commission_rules_and_system_settings.sql` | `commission_rules`, `system_settings` |
+| `V5__bookings.sql` | `bookings`, `booking_holds`, `booking_status_history`, `booking_price_items` |
+| `V6__payments_and_refunds.sql` | `payments`, `refunds` |
+| `V7__host_earnings_and_payouts.sql` | `host_payouts`, `host_earnings` |
+| `V8__reviews_messaging_notifications.sql` | `reviews`, `conversations`, `messages`, `notifications` |
+| `V9__admin_audit_logs.sql` | `admin_audit_logs` |
+| `V10__seed_reference_data.sql` | Reference rows only: 3 roles, 8 connector types, 10 amenities, the 12% global commission rule, 21 platform settings |
+
+Totals: 33 tables, 60 foreign keys, 89 check constraints, 126 indexes (including PK/unique), as reported by `information_schema` on MySQL 8.4.7.
+
+Requested-name mapping: *charger listings* → `chargers` (name kept from the architecture and the booking lock SQL), *charger images* → `charger_images`, *availability rules* → `availability_rules`, *blocked dates* → `charger_blocked_periods` (UTC ranges, not whole dates), *booking price breakdown* → `booking_price_items`, *system settings* → `system_settings`.
+
+## 4. Entity-relationship diagram
+
+A rendered copy is in [database-er-diagram.svg](database-er-diagram.svg). Columns shown are keys and the attributes that matter for relationships and rules; the SQL files list every column.
+
+```mermaid
+erDiagram
+    roles ||--o{ user_roles : "granted as"
+    users ||--o{ user_roles : has
+    users ||--|| user_profiles : "has profile"
+    users ||--o{ addresses : owns
+    users ||--o{ vehicles : owns
+    vehicles ||--|{ vehicle_connectors : supports
+    connector_types ||--o{ vehicle_connectors : "type of"
+    users ||--o| host_profiles : "becomes host"
+    host_profiles ||--o{ host_verifications : "verified by"
+    host_profiles ||--o{ chargers : lists
+    addresses ||--o{ chargers : "located at"
+    chargers ||--|{ charger_connectors : offers
+    connector_types ||--o{ charger_connectors : "type of"
+    chargers ||--o{ charger_images : shows
+    chargers ||--o{ charger_amenities : has
+    amenities ||--o{ charger_amenities : "listed in"
+    chargers ||--|{ charger_pricing : "priced by"
+    chargers ||--|{ availability_rules : "open during"
+    chargers ||--o{ charger_blocked_periods : "blocked in"
+    host_profiles ||--o{ commission_rules : "host override"
+    chargers ||--o{ commission_rules : "charger override"
+    chargers ||--o{ bookings : "booked as"
+    users ||--o{ bookings : "books (driver)"
+    vehicles ||--o{ bookings : "used in"
+    charger_pricing ||--o{ bookings : "price snapshot"
+    commission_rules ||--o{ bookings : "commission snapshot"
+    bookings ||--o| booking_holds : "held by"
+    bookings ||--|{ booking_status_history : logs
+    bookings ||--|{ booking_price_items : "priced as"
+    bookings ||--o{ payments : "paid by"
+    payments ||--o{ refunds : "refunded by"
+    host_profiles ||--o{ host_earnings : earns
+    bookings ||--o{ host_earnings : generates
+    payments ||--o| host_earnings : "credits"
+    refunds ||--o| host_earnings : "debits"
+    host_payouts ||--o{ host_earnings : settles
+    host_profiles ||--o{ host_payouts : receives
+    bookings ||--o| reviews : "reviewed in"
+    chargers ||--o{ reviews : "rated by"
+    chargers ||--o{ conversations : "discussed in"
+    bookings ||--o| conversations : "discussed in"
+    users ||--o{ conversations : participates
+    conversations ||--o{ messages : contains
+    users ||--o{ messages : sends
+    users ||--o{ notifications : receives
+    users ||--o{ admin_audit_logs : "acts in"
+    users ||--o{ system_settings : "last updated"
+
+    users {
+        bigint id PK
+        varchar email UK
+        varchar status
+        datetime email_verified_at
+        datetime deleted_at
+    }
+    roles {
+        bigint id PK
+        varchar code UK
+    }
+    user_roles {
+        bigint user_id PK,FK
+        bigint role_id PK,FK
+    }
+    user_profiles {
+        bigint user_id PK,FK
+        varchar full_name
+        varchar phone_e164
+    }
+    addresses {
+        bigint id PK
+        bigint user_id FK
+        varchar address_type
+        decimal latitude "exact, private"
+        decimal longitude
+        datetime deleted_at
+    }
+    connector_types {
+        varchar code PK
+        varchar current_type
+    }
+    vehicles {
+        bigint id PK
+        bigint user_id FK
+        boolean is_default
+        datetime deleted_at
+    }
+    vehicle_connectors {
+        bigint vehicle_id PK,FK
+        varchar connector_type PK,FK
+    }
+    host_profiles {
+        bigint id PK
+        bigint user_id FK,UK
+        varchar status
+        varbinary payout_account_number_enc
+    }
+    host_verifications {
+        bigint id PK
+        bigint host_profile_id FK
+        varchar verification_type
+        varchar status
+    }
+    chargers {
+        bigint id PK
+        bigint host_profile_id FK
+        bigint address_id FK
+        varchar status
+        boolean published
+        decimal public_latitude "obfuscated"
+        decimal public_longitude
+        datetime deleted_at
+    }
+    charger_connectors {
+        bigint id PK
+        bigint charger_id FK
+        varchar connector_type FK
+    }
+    charger_images {
+        bigint id PK
+        bigint charger_id FK
+        varchar storage_key UK
+        boolean is_cover
+    }
+    amenities {
+        bigint id PK
+        varchar code UK
+    }
+    charger_amenities {
+        bigint charger_id PK,FK
+        bigint amenity_id PK,FK
+    }
+    charger_pricing {
+        bigint id PK
+        bigint charger_id FK
+        decimal hourly_rate
+        decimal minimum_price
+        datetime effective_to "NULL = current"
+    }
+    availability_rules {
+        bigint id PK
+        bigint charger_id FK
+        tinyint day_of_week
+        smallint start_minute
+        smallint end_minute
+    }
+    charger_blocked_periods {
+        bigint id PK
+        bigint charger_id FK
+        datetime start_at
+        datetime end_at
+    }
+    commission_rules {
+        bigint id PK
+        varchar scope
+        bigint host_profile_id FK
+        bigint charger_id FK
+        decimal rate_percent
+    }
+    system_settings {
+        bigint id PK
+        varchar setting_key UK
+        varchar setting_value
+    }
+    bookings {
+        bigint id PK
+        char reference UK
+        bigint charger_id FK
+        bigint driver_user_id FK
+        bigint vehicle_id FK
+        bigint charger_pricing_id FK
+        bigint commission_rule_id FK
+        datetime start_at
+        datetime end_at
+        varchar status
+        decimal total_amount
+        varchar idempotency_key
+    }
+    booking_holds {
+        bigint id PK
+        bigint booking_id FK,UK
+        datetime expires_at
+        datetime released_at
+    }
+    booking_status_history {
+        bigint id PK
+        bigint booking_id FK
+        varchar from_status
+        varchar to_status
+    }
+    booking_price_items {
+        bigint id PK
+        bigint booking_id FK
+        varchar item_type
+        decimal amount
+    }
+    payments {
+        bigint id PK
+        bigint booking_id FK
+        varchar provider_order_id UK
+        varchar provider_payment_id UK
+        decimal amount
+        varchar status
+    }
+    refunds {
+        bigint id PK
+        bigint payment_id FK
+        decimal amount
+        varchar status
+        varchar idempotency_key UK
+    }
+    host_earnings {
+        bigint id PK
+        bigint host_profile_id FK
+        bigint booking_id FK
+        bigint payment_id FK,UK
+        bigint refund_id FK,UK
+        bigint payout_id FK
+        decimal gross_amount
+        decimal commission_amount
+        decimal net_amount
+        varchar status
+    }
+    host_payouts {
+        bigint id PK
+        bigint host_profile_id FK
+        decimal amount
+        varchar external_reference
+    }
+    reviews {
+        bigint id PK
+        bigint booking_id FK,UK
+        bigint charger_id FK
+        tinyint rating
+        varchar status
+    }
+    conversations {
+        bigint id PK
+        bigint charger_id FK
+        bigint booking_id FK,UK
+        bigint driver_user_id FK
+        bigint host_user_id FK
+    }
+    messages {
+        bigint id PK
+        bigint conversation_id FK
+        bigint sender_user_id FK
+        datetime deleted_at
+    }
+    notifications {
+        bigint id PK
+        bigint user_id FK
+        varchar channel
+        varchar status
+        varchar dedupe_key UK
+    }
+    admin_audit_logs {
+        bigint id PK
+        bigint actor_user_id FK
+        varchar action
+        varchar target_type
+        bigint target_id
+    }
+```
+
+## 5. Tables
+
+### 5.1 Identity and accounts (V1)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `roles` | Role lookup: `DRIVER`, `HOST`, `ADMIN` (seeded). | `uk_roles_code` |
+| `users` | Login identity: lowercase email, BCrypt hash, status (`PENDING_VERIFICATION`, `ACTIVE`, `SUSPENDED`, `DELETED`), verification time, `token_version`, lockout counters. | `uk_users_email` (case-insensitive); `ck_users_deleted`: status `DELETED` ⇔ `deleted_at` set |
+| `user_roles` | Roles held by a user. DRIVER on registration, HOST on onboarding, ADMIN only by an admin or bootstrap (BR-ACC-04). `granted_by_user_id` records who granted it. | PK `(user_id, role_id)`, `ix_user_roles_role` |
+| `user_profiles` | 1:1 personal details: full name, E.164 phone (+ verification time), avatar key, locale. Separated from `users` so authentication reads stay small and personal data is isolated for anonymisation. | PK = `user_id`; `ck_user_profiles_phone` (E.164 format) |
+| `addresses` | Postal addresses owned by a user: `HOME`, `BILLING` or `CHARGER_SITE`. Holds the **exact** coordinates (private, BR-PRIV-01). Several chargers may share one address (BR-CHG-09). | `ix_addresses_user`; coordinate range check |
+| `connector_types` | Plug standards (BR-CHG-03): `TYPE_1`, `TYPE_2`, `CCS1`, `CCS2`, `CHADEMO`, `GB_T`, `NACS`, `DOMESTIC_SOCKET`. | PK `code` |
+| `vehicles` | A driver's EVs; soft-deleted so old bookings keep their reference. | One live default per user (§2.1); year and battery checks |
+| `vehicle_connectors` | Connector types a vehicle accepts (≥ 1, enforced by the service). | PK `(vehicle_id, connector_type)`; FK to `connector_types` |
+
+### 5.2 Hosts (V2)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `host_profiles` | Host capability of a user (one per user): display name, bio, status (`ONBOARDING`, `ACTIVE`, `SUSPENDED`), payout account. The account number is stored only as AES-256-GCM ciphertext (`VARBINARY`) plus `last4` for display (NFR-08). | `uk_host_profiles_user`; active needs terms acceptance; `SUSPENDED` ⇔ `suspended_at` |
+| `host_verifications` | One row per verification check (`PHONE`, `IDENTITY`, `ADDRESS_PROOF`, `BANK_ACCOUNT`) with review outcome. MVP: manual admin review; provider KYC later (FE-05) fills `provider` / `provider_reference`. | `uk_host_verifications_provider_ref`; rejection needs a reason; review queue index `(status, submitted_at)` |
+
+### 5.3 Charger listings (V3)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `amenities` | Fixed amenity list (seeded, 10 rows); retired by `active = FALSE`, never deleted. | `uk_amenities_code` |
+| `chargers` | The listing: host, site address, specs (AC/DC, kW, tethered cable, parking type), private access instructions, house rules, IANA `time_zone`, **public obfuscated coordinates**, approval workflow (`DRAFT` → `PENDING_APPROVAL` → `APPROVED`/`REJECTED`, `SUSPENDED`, `DELETED`), `published` pause flag, reviewer, cached rating. | `ck_chargers_published`: published only when `APPROVED` (BR-CHG-02/07); `DELETED` ⇔ `deleted_at`; rejection needs a reason; `ix_chargers_discovery (status, published, public_latitude, public_longitude)` for map search; `ix_chargers_review_queue` for the admin approval queue |
+| `charger_connectors` | Connectors offered, optional per-connector max kW. | `uk_charger_connectors (charger_id, connector_type)`; `ix_charger_connectors_type` for the connector filter |
+| `charger_images` | Photos: storage key (re-encoded JPEG, EXIF stripped), size, order, cover flag. | `uk_charger_images_storage_key`; one cover per charger |
+| `charger_amenities` | Amenities of a charger. | PK `(charger_id, amenity_id)`; reverse index for the amenity filter |
+| `charger_pricing` | **Price history.** Hourly rate, optional minimum price, currency, effective period. A price change closes the current row and inserts a new one, so bookings keep the price they were made with (BR-CHG-06, BR-BOOK-08). | One current row per charger (§2.1); `hourly_rate > 0`, `minimum_price >= 0` |
+| `availability_rules` | Weekly windows in the charger's local time zone: ISO day of week (1 = Monday) and `start_minute`/`end_minute` from local midnight (0–1440, multiples of 30, so 24:00 is representable – `LocalTime` cannot hold it). | `uk_availability_rules_start`; range/step checks. Non-overlap of windows on one day is validated by the service (MySQL cannot express it). |
+| `charger_blocked_periods` | Host-blocked ranges ("blocked dates") as UTC instants. | `end_at > start_at`; `ix_charger_blocked_periods_range (charger_id, start_at, end_at)` |
+
+### 5.4 Commission and settings (V4)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `commission_rules` | Commission rate history with scope `GLOBAL`, `HOST` or `CHARGER` (most specific current rule wins; only GLOBAL is used in the MVP). Seeded: GLOBAL 12.00% from 2026-01-01. Rows are not edited once a booking references them: a change closes the rule and inserts a new one. | Scope/foreign-key consistency check; rate 0–100; one current rule per scope (§2.1) |
+| `system_settings` | Admin-editable typed key/value settings (FR-ADM-08), seeded with the decided defaults (hold 10 min, 30-min slots, 30 min–12 h duration, 30-min lead time, 30-day horizon, refund 24 h/2 h/50%, 7-day earnings hold, review windows, lockout, host charger limit, search radius). Commission is **not** a setting: it lives in `commission_rules`. The platform currency stays an environment variable (`PLATFORM_CURRENCY`). | `uk_system_settings_key`; key format and value type checks |
+
+### 5.5 Bookings (V5)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `bookings` | Time-based reservation of a charger by a driver: reference `EVS-XXXXXX`, vehicle and connector used (with label/plate snapshot), UTC `start_at`/`end_at` (end exclusive), status (BR-BOOK-01), `total_amount` + currency calculated by the backend, references to the immutable price and commission rows used, cancellation-policy snapshot (thresholds and percentage, BR-CANC-01), client `idempotency_key`, check-in/completion/cancellation details. | `uk_bookings_reference` (format check excludes 0/O/1/I); `uk_bookings_idempotency (driver_user_id, idempotency_key)`; times on :00/:30 and `end_at > start_at`; cancelled status ⇔ `cancelled_at`; `ix_bookings_overlap (charger_id, status, start_at, end_at)`; job indexes `(status, start_at)`, `(status, end_at)`; driver history `(driver_user_id, start_at)` |
+| `booking_holds` | The unpaid **payment hold** of a `PENDING_PAYMENT` booking (10 min, BR-BOOK-06): `expires_at`, and `released_at` + `release_reason` (`CONFIRMED`, `EXPIRED`, `CANCELLED`). | One hold per booking; release time ⇔ reason; `ix_booking_holds_expiry (released_at, expires_at)` for the expiry job |
+| `booking_status_history` | Append-only log of every transition with actor type (`DRIVER`, `HOST`, `ADMIN`, `SYSTEM`), user and reason (BR-BOOK-10). | `from_status <> to_status`; `(booking_id, created_at)` |
+| `booking_price_items` | Driver-facing breakdown lines: `TIME_CHARGE` (hours × rate) and optional `MINIMUM_PRICE_ADJUSTMENT`. Their sum equals `bookings.total_amount` (BR-PAY-02). New line types (fees, taxes, discounts) are an additive check change. | `uk_booking_price_items_type (booking_id, item_type)`; non-negative amounts |
+
+**Overlap check** used under the charger row lock (architecture §7.3), adapted to the holds table:
+
+```sql
+SELECT COUNT(*) FROM bookings b
+ WHERE b.charger_id = :chargerId
+   AND b.start_at < :newEnd AND b.end_at > :newStart
+   AND ( b.status IN ('CONFIRMED', 'IN_PROGRESS')
+         OR (b.status = 'PENDING_PAYMENT'
+             AND EXISTS (SELECT 1 FROM booking_holds h
+                          WHERE h.booking_id = b.id AND h.released_at IS NULL AND h.expires_at > :now)) );
+```
+
+The database cannot express "no overlapping ranges", so overlap prevention remains the transactional lock described in architecture §7.3 / BR-BOOK-05; `ix_bookings_overlap` makes the check an index range scan (verified with `EXPLAIN` in the test).
+
+### 5.6 Payments and refunds (V6)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `payments` | One row per provider order/payment attempt for a booking: provider (`RAZORPAY`, `FAKE` in dev/test), order and payment ids, amount, currency, status (`CREATED`, `SUCCEEDED`, `FAILED`, `FLAGGED` for amount mismatch), method, and **how success was verified** (`CLIENT_SIGNATURE`, `WEBHOOK`, `API_FETCH`). | `uk_payments_order`, `uk_payments_payment` (per provider), `uk_payments_idempotency`; `SUCCEEDED`/`FLAGGED` require provider payment id + verification time + source (BR-PAY-05); `amount > 0`; reconciliation index `(status, created_at)` |
+| `refunds` | Refunds against a payment: amount, policy percentage, reason code, status (`PENDING`, `PROCESSING`, `SUCCEEDED`, `FAILED`), provider refund id, idempotency key sent to the provider (BR-REF-03), requester. | `uk_refunds_idempotency`; `uk_refunds_provider_ref (payment_id, provider_refund_id)`; `amount > 0`; final states need `processed_at`. The cap "refunds ≤ amount paid" (BR-REF-02) spans rows and is enforced by the refund service under a lock. |
+
+### 5.7 Host earnings and payouts (V7)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `host_earnings` | Earnings ledger. A `BOOKING_PAYMENT` entry must point to a verified payment, a `REFUND_ADJUSTMENT` entry (negative) to a refund, so earnings can only come from financial transactions (BR-EARN-02). Stores gross, commission rate, commission and net. Status `PENDING`, `AVAILABLE`, `ON_HOLD` (open issue), `PAID_OUT`, `REVERSED`. | `net_amount = gross_amount - commission_amount` (check); one entry per payment and per refund (unique); entry type ⇔ source and sign; `PAID_OUT` ⇔ `payout_id`; `(host_profile_id, status, available_at)` |
+| `host_payouts` | Manual payouts recorded by an admin (MVP): amount, method (`BANK_TRANSFER`, `UPI`), external transfer reference, paid time, recorder. | `uk_host_payouts_reference (host_profile_id, external_reference)`; `amount > 0` |
+
+`host_earnings.booking_id` and `host_profile_id` are derivable through the payment/refund, but are stored for the host dashboard queries; the earnings service sets them from the booking and its charger in the same transaction.
+
+### 5.8 Reviews, messaging, notifications (V8)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `reviews` | One review per completed booking (BR-REV-01): rating 1–5, comment, status `VISIBLE`/`HIDDEN` (admin moderation keeps the row), edit time. | `uk_reviews_booking`; composite FK to `bookings (id, charger_id)`; `HIDDEN` ⇔ `hidden_at`; `(charger_id, status, created_at)` for listing pages |
+| `conversations` | Two-party thread between a driver and a host about a charger, optionally tied to a booking (one per booking). Per-party read markers. | `uk_conversations_booking`; composite FK to `bookings (id, charger_id)`; parties differ; inbox indexes per party |
+| `messages` | Plain-text messages; soft deletion (`deleted_at`, body blanked). | `(conversation_id, created_at)` |
+| `notifications` | Transactional outbox and in-app list (architecture §10): channel `EMAIL`/`IN_APP`, template, JSON payload (ids and minimal data only, BR-PRIV-06), retry state, `read_at`, optional `dedupe_key`. | `uk_notifications_dedupe`; payload must be a JSON object; `(status, next_attempt_at)` for the sender job; `(user_id, channel, read_at, created_at)` for the bell list |
+
+Messaging is not in the MVP feature list (business-requirements.md); the tables exist because they were requested for the initial schema, and the module is built when the feature is scheduled.
+
+### 5.9 Admin audit (V9)
+
+| Table | Purpose | Key constraints and indexes |
+|---|---|---|
+| `admin_audit_logs` | Append-only record of admin and security-relevant actions (BR-ADM-01): actor (NULL = system), action code, target type/id, reason, JSON before/after details (never secrets or payment data), request id, IP. | Action format check; indexes by target, actor and action, each with time |
+
+## 6. Referential integrity and deletion
+
+| Policy | Where |
+|---|---|
+| **No hard deletes of business data.** Users, chargers, vehicles, addresses and messages are soft-deleted (`deleted_at`, plus status `DELETED` for users and chargers, enforced by checks). Reviews are hidden, amenities and connector types deactivated. | All business tables |
+| **Financial and historical rows are never deleted or cascaded:** every FK on `bookings`, `booking_*`, `payments`, `refunds`, `host_earnings`, `host_payouts`, `reviews`, `charger_pricing`, `commission_rules` and `admin_audit_logs` is `ON DELETE RESTRICT` (checked by a test). | Ledger and history |
+| `ON DELETE CASCADE` only for pure composition children that have no meaning without the parent and are not referenced elsewhere: `user_roles`, `user_profiles`, `vehicle_connectors`, `charger_connectors`, `charger_images`, `charger_amenities`, `availability_rules`, `charger_blocked_periods`. Because parents are soft-deleted, these cascades fire only in tests or manual maintenance. | Child tables |
+| User deletion (NFR-09) = anonymisation: status `DELETED`, `deleted_at`, email replaced with a unique placeholder, password hash and profile personal fields cleared, addresses and vehicles soft-deleted. Bookings, payments and reviews keep pointing at the row. | `users`, `user_profiles` |
+| Immutable rows by convention: `charger_pricing` and `commission_rules` once referenced, `booking_status_history`, `admin_audit_logs`, `PAID_OUT` earnings. In production the application user can additionally be denied `UPDATE, DELETE` on `admin_audit_logs` and `booking_status_history`. No triggers are used (they would need extra privileges with binary logging and hide logic from the code). | – |
+
+**Enforced in the database:** keys, uniqueness (including the partial uniques in §2.1), allowed status/enum values, status ⇔ timestamp consistency, money signs, earnings arithmetic, slot alignment, time ranges, formats (booking reference, phone, currency, country).
+**Enforced in services (cannot be expressed in MySQL without triggers):** booking overlap (lock + query), non-overlapping weekly windows, refund cap per payment, price items summing to the total, discoverability (BR-CHG-07 spans users, host profiles and chargers), state-machine transition order.
+
+## 7. Seed data (V10)
+
+Only lookup values and the decided defaults, never users or business data. The first admin is created by `ADMIN_BOOTSTRAP_EMAIL` in the auth phase.
+
+| Data | Values |
+|---|---|
+| `roles` | DRIVER, HOST, ADMIN |
+| `connector_types` | TYPE_1, TYPE_2, CCS1, CCS2, CHADEMO, GB_T, NACS, DOMESTIC_SOCKET |
+| `amenities` | COVERED_PARKING, WELL_LIT, CCTV, SECURITY_GUARD, RESTROOM, WIFI, SEATING_AREA, DRINKING_WATER, FOOD_NEARBY, WHEELCHAIR_ACCESSIBLE |
+| `commission_rules` | GLOBAL 12.00% effective 2026-01-01 |
+| `system_settings` | `booking.hold_minutes` 10, `booking.slot_minutes` 30, `booking.min_duration_minutes` 30, `booking.max_duration_minutes` 720, `booking.min_lead_minutes` 30, `booking.horizon_days` 30, `booking.max_pending_per_driver` 3, `booking.max_overlapping_confirmed` 2, `cancellation.full_refund_min_hours` 24, `cancellation.partial_refund_min_hours` 2, `cancellation.partial_refund_percent` 50.00, `session.checkin_open_minutes` 15, `session.auto_complete_minutes` 60, `earnings.hold_days` 7, `review.window_days` 14, `review.edit_hours` 48, `host.max_chargers` 20, `auth.max_failed_logins` 5, `auth.lockout_minutes` 15, `search.default_radius_km` 10, `search.max_radius_km` 50 |
+
+## 8. Operations
+
+- **Applying:** migrations run automatically when the backend starts (`spring.flyway.enabled=true`). They need only the normal application privileges on the `evshare` schema (no `SUPER`, no triggers or stored routines); verified by running them as the non-root `evshare` user.
+- **Time zone:** keep the JDBC URL flags from `.env.example`. If a MySQL client other than the app inserts rows, set `SET time_zone = '+00:00'` first.
+- **Changing the schema:** add `V11__<description>.sql`. Never edit or delete an applied migration (Flyway validates checksums at startup). Prefer additive changes; a column that is no longer used stays until a planned, documented clean-up release.
+- **Backups:** nightly `mysqldump --single-transaction` (architecture §15.2) covers everything; the schema holds no files (images live in `STORAGE_DIR`).
+
+## 9. Differences from the planned design in architecture.md §4
+
+| Architecture plan | Implemented | Reason |
+|---|---|---|
+| `bookings.hold_expires_at` | Separate `booking_holds` table | Requested table; keeps hold lifecycle (release reason/time) out of the booking row. Overlap query updated (§5.5) and architecture §7.3 note added. |
+| `payment_transactions` (type PAYMENT/REFUND) | `payments` + `refunds` | Requested tables; refunds always reference the payment they reverse, so the cap and provider idempotency are per payment. |
+| `earning_entries`, `payouts` | `host_earnings`, `host_payouts`; uniqueness per payment / per refund instead of `(booking_id, entry_type)` | Supports several refund adjustments per booking (BR-EARN-05). |
+| Price and rate columns on `chargers`; price/commission snapshot columns on `bookings` | `charger_pricing` and `commission_rules` history tables referenced by bookings, plus `booking_price_items` | Requested tables; immutable referenced rows are the snapshot. The cancellation policy is still snapshotted in booking columns because settings are mutable. |
+| `charger_photos`, `availability_windows`, `availability_blocks`, `platform_settings`, `audit_logs` | `charger_images`, `availability_rules`, `charger_blocked_periods`, `system_settings`, `admin_audit_logs` | Names from the schema request. |
+| Address fields and exact coordinates on `chargers` | `addresses` table referenced by `chargers` | Requested table; isolates private location data. |
+| Roles as computed authorities only | `roles` + `user_roles` tables | Requested; DRIVER/HOST/ADMIN rows are still checked together with account and host status at runtime. |
+| – | Added `user_profiles`, `host_verifications`, `connector_types`, `amenities`, `conversations`, `messages` | Requested tables / normalisation of lookups. |
+
+## 10. Tables deferred to later phases
+
+These belong to a module's own migration when it is implemented, so they can be designed together with the code that uses them:
+
+| Table | Phase |
+|---|---|
+| `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` | Authentication and user accounts |
+| `payment_webhook_events` (unique provider event id, BR-PAY-06) | Payments |
+| `issues` (booking problem reports) | Session completion / support |
+| `review_reports` | Reviews moderation |
+
+## 11. Validation
+
+`backend/src/test/java/com/evshare/database/SchemaMigrationIT.java` applies all migrations to MySQL 8.4 in Testcontainers and checks (23 tests): all 10 migrations succeed; exactly the 33 tables exist, all InnoDB/`utf8mb4_0900_ai_ci`; timestamps are `DATETIME(6)` and present per §2; no floating-point columns and all amounts `DECIMAL(12,2)`; no cascading deletes on financial tables; the overlap query can use `ix_bookings_overlap`; seed data; a complete booking → hold → price items → payment → earnings → refund adjustment → payout → review → conversation → notification → audit graph is accepted; and that the database rejects case-insensitive duplicate emails, inconsistent soft deletes, a second default vehicle, unknown connectors, publishing unapproved chargers, a second current price or commission rule, off-grid availability, malformed or ambiguous booking references, off-grid or reversed booking times, duplicate idempotency keys, cancelled bookings without a timestamp, reviews for another charger or rating 6 or a second review, unverified successful payments, non-positive amounts, unknown providers, unbalanced or unsourced earnings, `PAID_OUT` without payout, hold release without reason, duplicate holds, hard deletes of referenced chargers/users, malformed phones and non-object JSON payloads.
+
+The migrations were also applied by the running application (`java -jar`) to a standalone MySQL 8.4.7 server as the non-root `evshare` user (second start: "Schema is up to date"), and the ten SQL files were applied in order to MySQL 8.0.46 with the `mysql` client to confirm 8.0 compatibility (33 tables, 21 settings, no errors).

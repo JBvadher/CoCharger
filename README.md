@@ -12,7 +12,7 @@ Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and boo
 | `backend/` | Java 21 + Spring Boot 4.1 API (Maven Wrapper) |
 | `database/` | Optional local MySQL (Docker Compose) and manual setup SQL. Schema migrations live in `backend/src/main/resources/db/migration` |
 | `scripts/` | Cross-platform helper scripts |
-| `docs/` | Requirements, business rules, user journeys, architecture, API conventions |
+| `docs/` | Requirements, business rules, user journeys, architecture, API conventions, database design |
 
 ## Prerequisites
 
@@ -57,7 +57,7 @@ Option B – local MySQL: create the database and user once (edit the password i
 mysql -u root -p < database/create-database.sql
 ```
 
-Tables are created by Flyway migrations when the backend starts (none exist yet). Details: [database/README.md](database/README.md).
+Tables are created by Flyway migrations when the backend starts (initial schema `V1`–`V10`, see [docs/database-design.md](docs/database-design.md)). Details: [database/README.md](database/README.md).
 
 ### 2. Start the backend (port 8080)
 
@@ -107,6 +107,7 @@ Target: a single Ubuntu LTS server (docs/architecture.md §15). Deployment scrip
 - [User journeys](docs/user-journeys.md)
 - [Business rules and edge cases](docs/business-rules.md)
 - [Architecture](docs/architecture.md)
+- [Database design and ER diagram](docs/database-design.md)
 - [API conventions](docs/api-conventions.md)
 - [Project details](project_details.md)
 - [Project status](PROJECT_STATUS.md)

@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture) and Phase 2 (project scaffolding) done. A runnable frontend and backend skeleton exists; **no business modules are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding) and Phase 3 (initial database schema) done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema; **no business modules (Java entities, services, APIs) are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -13,6 +13,7 @@ EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting 
 | [docs/business-rules.md](docs/business-rules.md) | Business rules (`BR-*`), status machines, calculations, error codes, edge cases E01–E35 |
 | [docs/architecture.md](docs/architecture.md) | Technical architecture: system, frontend, backend modules, database, auth, authorization, booking concurrency, payment, images, notifications, maps, environments, decisions AD-01..AD-10 (with Mermaid diagrams) |
 | [docs/api-conventions.md](docs/api-conventions.md) | REST conventions: versioning, URL design, status codes, error body, money/time formats, pagination, idempotency, rate limits, webhooks |
+| [docs/database-design.md](docs/database-design.md) | Implemented MySQL schema: conventions, tables, constraints, indexes, deletion policy, seed data, ER diagram ([SVG](docs/database-er-diagram.svg)) |
 
 ## 2. Architecture (Planned – see docs/architecture.md)
 
@@ -50,8 +51,9 @@ CoCharger/
 │       │   └── security/SecurityConfig.java            # stateless; only /api/v1/health public
 │       ├── main/resources/
 │       │   ├── application.yml, application-dev.yml, application-prod.yml
-│       │   └── db/migration/                           # Flyway (empty until first module)
+│       │   └── db/migration/                           # Flyway V1–V10: initial schema + reference data
 │       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
+│                                                       #   (database/SchemaMigrationIT: schema checks)
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
 │   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
@@ -64,7 +66,8 @@ CoCharger/
 │       └── test/setup.ts
 ├── database/                        # compose.yaml (optional MySQL 8.4), create-database.sql, README
 ├── scripts/                         # check-prerequisites.mjs (cross-platform Node), README
-├── docs/                            # requirements, rules, journeys, architecture, API conventions
+├── docs/                            # requirements, rules, journeys, architecture, API conventions,
+│                                    #   database-design.md + database-er-diagram.svg/.png
 ├── .env.example                     # single env file for backend and frontend
 ├── .gitignore
 ├── PROJECT_STATUS.md
@@ -78,33 +81,29 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 
 - One `.env` at the repository root (copied from `.env.example`). The backend imports it via `spring.config.import: optional:file:../.env[.properties]` (and `./.env` when started from the root); the frontend reads it via Vite `envDir: '..'`. Only `VITE_*` values reach browser code.
 - Spring profile defaults to `dev` (`spring.profiles.default`). `SPRING_PROFILES_ACTIVE` must be a real environment variable to change it. `application-prod.yml` removes datasource defaults so production fails fast if they are missing.
-- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`).
+- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`, migrations V1–V10).
 - Actuator: only `health` exposed at `/api/v1/health`, details/components hidden, probe groups disabled.
 
-## 4. Domain entities (Planned, conceptual)
+## 4. Database schema (implemented)
 
-| Entity | Key attributes | Notes |
-|---|---|---|
-| User | id, email, passwordHash, fullName, phone, status, emailVerifiedAt, roles, tokenVersion, failedLoginCount, loginLockedUntil | One user can be Driver and Host (BR-ACC-04) |
-| HostProfile | userId, displayName, bio, payout account (encrypted), status, termsAcceptedAt | Host capability |
-| Vehicle | id, userId, make, model, year, connectorTypes, batteryKwh, plate, isDefault | |
-| Charger | id, hostId, title, description, chargerType, connectorTypes, powerKw, tethered, parkingType, address fields, exact lat/lng, public lat/lng, locality, timeZone, hourlyRate DECIMAL(12,2), minimumPrice DECIMAL(12,2), status, published, avgRating, reviewCount | Exact location private (BR-PRIV) |
-| ChargerPhoto | id, chargerId, storagePath, sortOrder | |
-| AvailabilityWindow | id, chargerId, dayOfWeek, startTime, endTime | Local time of charger |
-| AvailabilityBlock | id, chargerId, startUtc, endUtc, reason | |
-| Booking | id, reference, chargerId, driverId, vehicleSnapshot, startUtc, endUtc, durationMinutes, totalAmount DECIMAL(12,2), currency, commissionRate DECIMAL(5,2), cancellation policy snapshot, status, holdExpiresAt, checkInAt, completedAt, idempotencyKey, version | BR-BOOK |
-| PaymentTransaction | id, bookingId, type (PAYMENT/REFUND), status, amount DECIMAL(12,2), currency, provider, providerRef, idempotencyKey | |
-| WebhookEvent | providerEventId (unique), type, receivedAt, processedAt | Idempotency (BR-PAY-06) |
-| EarningEntry | id, hostId, bookingId, gross, commission, net (all DECIMAL(12,2)), status, availableAt, payoutId | BR-EARN |
-| Payout | id, hostId, amount DECIMAL(12,2), externalReference, paidAt, recordedBy | |
-| Review | id, bookingId (unique), chargerId, driverId, rating, comment, hidden, hiddenReason | |
-| Issue | id, bookingId, reporterId, type, description, status, resolution, refundAmount | |
-| RefreshToken | id, userId, tokenHash, familyId, expiresAt, revokedAt | Auth (architecture §5) |
-| Notification | id, userId, channel (EMAIL/IN_APP), template, payload, status, attempts, nextAttemptAt, sentAt, readAt | Outbox (architecture §10) |
-| PlatformSetting | key, value, updatedBy, updatedAt | FR-ADM-08 |
-| AuditLog | id, actorId, action, targetType, targetId, details, createdAt | |
+The initial MySQL schema is implemented as Flyway migrations `V1`–`V10` in `backend/src/main/resources/db/migration/` and documented in **[docs/database-design.md](docs/database-design.md)** (conventions, every table, constraints, indexes, deletion policy, seed data, ER diagram: [Mermaid](docs/database-design.md#4-entity-relationship-diagram), [SVG](docs/database-er-diagram.svg), [PNG](docs/database-er-diagram.png)). No JPA entities exist yet; each module maps its tables when it is implemented (Hibernate `validate`).
 
-Planned table groups, key unique constraints and indexes: docs/architecture.md §4. Detailed column definitions will be added here when the Flyway migrations are written.
+| Group (migration) | Tables |
+|---|---|
+| Identity (V1) | `roles`, `users`, `user_roles`, `user_profiles`, `addresses`, `connector_types`, `vehicles`, `vehicle_connectors` |
+| Hosts (V2) | `host_profiles` (payout account number AES-GCM ciphertext + last 4), `host_verifications` |
+| Chargers (V3) | `amenities`, `chargers` (listing, approval status, `published`, public obfuscated coordinates), `charger_connectors`, `charger_images`, `charger_amenities`, `charger_pricing` (price history), `availability_rules` (weekly, local minutes), `charger_blocked_periods` (UTC) |
+| Commission and settings (V4) | `commission_rules` (GLOBAL/HOST/CHARGER history, seeded 12%), `system_settings` (typed key/value, 21 seeded defaults) |
+| Bookings (V5) | `bookings` (reference, UTC range, status, total, price/commission/cancellation snapshots, idempotency key), `booking_holds` (10-min payment hold), `booking_status_history` (append-only), `booking_price_items` |
+| Payments (V6) | `payments` (provider order/payment ids, verification source), `refunds` (idempotency key, reason, status) |
+| Earnings (V7) | `host_payouts` (manual), `host_earnings` (ledger rows sourced from a payment or a refund; `net = gross - commission` enforced) |
+| Engagement (V8) | `reviews` (one per booking), `conversations`, `messages`, `notifications` (outbox + in-app) |
+| Admin (V9) | `admin_audit_logs` (append-only) |
+| Seed (V10) | roles, 8 connector types, 10 amenities, global 12% commission rule, platform settings |
+
+Key properties: 33 InnoDB `utf8mb4_0900_ai_ci` tables, 60 foreign keys, 89 CHECK constraints; UTC `DATETIME(6)`; money `DECIMAL(12,2)`, percentages `DECIMAL(5,2)`; `created_at`/`updated_at` everywhere except the two append-only logs; soft deletion for users, chargers, vehicles, addresses, messages (reviews hidden); financial rows never cascade-deleted; partial unique rules (one default vehicle, one current price, one current commission rule per scope, one cover image) via generated columns; booking overlap prevention stays the charger-row lock (architecture §7.3) with the overlap query reading `booking_holds`.
+
+Deferred to their own phases: `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens`, `terms_acceptances` (auth), `payment_webhook_events` (payments), `issues`, `review_reports`.
 
 ## 5. API endpoints
 
@@ -141,4 +140,5 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 
 - Business analysis and requirements documentation (Phase 0).
 - Architecture and API conventions documentation (Phase 1).
+- Initial database schema (Phase 3): Flyway migrations V1–V10 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone) and 8.0. No Java entities or business logic yet.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.
