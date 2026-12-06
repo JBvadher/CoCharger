@@ -31,7 +31,7 @@ These conventions apply to every endpoint of the EVShare REST API. Individual en
 - **Breaking changes require `/api/v2`** for the affected endpoints: removing or renaming fields, changing types or meaning, making an optional field required, changing status codes or error codes of an existing case.
 - Because the SPA and backend are deployed together, a `v2` endpoint and its `v1` predecessor coexist only until the matching frontend is released; deprecated endpoints send `Deprecation: true` and a `Sunset` date header.
 - Webhook endpoints follow the provider's versioning; their path is `/api/v1/webhooks/{provider}`.
-- The OpenAPI document is served at `/api/v1/openapi.json` (dev; admin-only or disabled in prod).
+- The OpenAPI document is served at `/api/v1/openapi.json` and Swagger UI at `/api/v1/docs` (on in dev, off in prod unless `OPENAPI_ENABLED=true`).
 
 ## 3. URL design
 

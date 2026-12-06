@@ -4,7 +4,7 @@ _Last updated: 2026-12-06_
 
 ## Current phase
 
-**Phase 3 – Database foundation: complete.** Flyway migrations V1–V11 create the full MySQL schema (33 tables) and reference data; the schema was reviewed and validated on clean MySQL databases; development seed data loads with the `dev` profile. No Java entities or business logic yet.
+**Backend foundation (Prompt 6): complete.** The Spring Boot backend has dev/test/prod profiles, MySQL pool, JPA and Flyway settings, validated application properties, centralized error handling for validation and locking errors, a paged-response convention, request-id logging (JSON in prod), CORS from environment variables, liveness/readiness health probes and OpenAPI/Swagger UI. Flyway migrations V1–V11 create the full schema. No authentication, Java entities or business modules yet.
 
 ## Completed prompts
 
@@ -168,6 +168,54 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - No seeded bookings, payments or reviews (created through app flows later). No charger images (no files in the repository).
 - Business rules spanning rows remain service-level (see docs/database-design.md §6).
 
+### Prompt 6 – Spring Boot backend foundation (2026-12-06)
+
+**Scope:** Application profiles, MySQL connectivity, Spring Data JPA, Flyway, validation, centralized exception handling, standard API response/error convention, logging, CORS from environment variables, Actuator health endpoints, OpenAPI/Swagger, secure application properties. No authentication or business modules.
+
+**Already in place from Prompts 3–5 (verified in source, kept):** MySQL datasource, JPA `validate`, Flyway V1–V11, validation starter, `GlobalExceptionHandler` + `ErrorResponse` + `ErrorCode`, `X-Request-Id`, health at `/api/v1/health`, prod profile without secret defaults. This prompt filled the gaps below.
+
+**Implemented**
+1. Profiles: new `application-test.yml` (used by all ITs, no seed data, API docs on, quiet logs); prod now trusts `X-Forwarded-*` (`forward-headers-strategy: native`), turns API docs off and logs JSON.
+2. MySQL: named Hikari pool with `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`, `DB_CONNECTION_TIMEOUT_MS`, 30-min max lifetime.
+3. JPA: `show-sql: false`, JDBC batch size 50, ordered inserts/updates (still `validate`, no open-in-view).
+4. Flyway: explicit `validate-on-migrate`, `clean-disabled`, no baseline, no out-of-order.
+5. Validation: method validation errors (`@RequestParam`/`@PathVariable`/`@RequestHeader` constraints), `ConstraintViolationException` from `@Validated` services, missing headers → `VALIDATION_FAILED` with field errors.
+6. Exception handling: `OptimisticLockingFailureException` → `409 CONCURRENT_MODIFICATION`; `PessimisticLockingFailureException` (lock wait timeout, deadlock) → `503 TRY_AGAIN`; new codes added to `ErrorCode`.
+7. Response convention: `PageResponse<T>` `{items, page, size, totalItems, totalPages}` (api-conventions §7); single resources stay unwrapped; Jackson `NON_NULL`; Spring's own error attributes fully hidden.
+8. Logging: request id on every log line (`logging.pattern.correlation`), one access line per request (no query string), JSON (`logstash`) in prod, `LOG_LEVEL_ROOT`/`LOG_LEVEL_APP`/`LOG_FORMAT`.
+9. CORS: `CORS_ALLOWED_ORIGINS` allow-list (exact origins, wildcard/paths rejected at startup), credentials, exposed `X-Request-Id`; empty by default (same-origin SPA).
+10. Actuator: `/api/v1/health/liveness` and `/api/v1/health/readiness` (readiness includes MySQL; 503 when it is down).
+11. OpenAPI: springdoc 3.2.0, `/api/v1/openapi.json` and Swagger UI `/api/v1/docs`; `OPENAPI_ENABLED`, on in dev/test, off in prod.
+12. Secure properties: `AppProperties` validated `@ConfigurationProperties` record (fail fast on bad currency, time zone, CORS origin); prod has no credential defaults; `.env` stays git-ignored; no secrets in the repository.
+
+**Files created**
+- `backend/src/main/java/com/evshare/common/config/AppProperties.java`, `common/config/OpenApiConfig.java`, `common/web/CorsConfig.java`, `common/api/PageResponse.java`
+- `backend/src/main/resources/application-test.yml`
+- Tests: `common/config/AppPropertiesTest.java`, `common/web/CorsConfigTest.java`, `common/api/PageResponseTest.java`, `ProdProfileIT.java`
+
+**Files modified**
+- `backend/pom.xml` (springdoc), `EvShareApplication.java` (`@ConfigurationPropertiesScan`), `common/error/ErrorCode.java`, `common/error/GlobalExceptionHandler.java`, `common/web/RequestIdFilter.java`, `security/SecurityConfig.java`
+- `application.yml`, `application-dev.yml`, `application-prod.yml`
+- Tests: `EvShareApplicationIT.java`, `common/error/GlobalExceptionHandlerTest.java`, `common/web/RequestIdFilterTest.java`
+- `.env.example`, `README.md`, `project_details.md`, `docs/api-conventions.md` (§2 Swagger UI path and toggle), `PROJECT_STATUS.md`
+
+**Dependencies added:** `org.springdoc:springdoc-openapi-starter-webmvc-ui` 3.2.0 (built against Spring Boot 4.1.2; 3.2.1 targets Boot 4.2 so was not used). No frontend changes.
+
+**APIs created/changed:** `GET /api/v1/health/liveness`, `GET /api/v1/health/readiness` (new, public); `GET /api/v1/health` body now also lists `groups` (`{"groups":["liveness","readiness"],"status":"UP"}`; the frontend reads only `status`); `GET /api/v1/openapi.json`, `GET /api/v1/docs` (dev/test only by default). New error codes `CONCURRENT_MODIFICATION` (409), `TRY_AGAIN` (503).
+
+**Database changes:** none.
+
+**Tests executed (actual results)**
+- `backend ./mvnw verify` (Docker + MySQL 8.4 via Testcontainers): unit/slice 26/26 passed (GlobalExceptionHandlerTest 11, AppPropertiesTest 6, CorsConfigTest 4, RequestIdFilterTest 3, PageResponseTest 2). Integration 40/41 on the first run: SchemaMigrationIT 27, DevSeedDataIT 6, ProdProfileIT 2 passed; EvShareApplicationIT 5/6, because the health body now includes `groups`. The assertion was corrected and EvShareApplicationIT was re-run alone: 6/6 passed, BUILD SUCCESS. No main code changed after the full run.
+- Manual, packaged JAR against a standalone MySQL 8.4 container, `.env` in the repository root: dev profile applied 12 migrations (V1–V11 + seed) and started in 6.8 s; `/health`, `/health/liveness`, `/health/readiness` 200; `/api/v1/docs` 302 → Swagger UI 200; `/api/v1/openapi.json` 200; CORS preflight from the configured origin 200 with `Access-Control-Allow-*` headers; `/api/v1/me` 401 standard body; log lines carry the request id. With MySQL paused, readiness returned `503 {"status":"DOWN"}` while liveness stayed 200; after unpausing readiness was 200 again.
+- Manual, prod profile on an empty database: started, `/api/v1/openapi.json` 404, logs written as JSON lines with `requestId`.
+- Frontend not touched; not re-run.
+
+**Known limitations**
+- Text-format log lines outside a request show empty brackets `[]` where the request id would be.
+- Swagger UI has no authentication scheme yet (added with JWT in the auth phase).
+- Verified on Linux only (Testcontainers + Docker MySQL); configuration uses no OS-specific paths.
+
 ## Outstanding work / open questions
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
@@ -178,4 +226,4 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 ## Next prompt
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/database-design.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 4: authentication and user accounts only. The `users`, `roles`, `user_roles` and `user_profiles` tables already exist (V1, V11) and the `dev` profile seeds test accounts (docs/database-design.md §13, BCrypt `$2a$` hashes); add migration `V12` for `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens` and `terms_acceptances` (additive only). Implement JPA entities for those tables and the `user` and `auth` modules: register (DRIVER role and `user_profiles` row, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout using the `auth.*` settings, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, docs/database-design.md, project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/database-design.md, docs/architecture.md (§4, §5, §6) and docs/api-conventions.md. Phase 4: authentication and user accounts only. The `users`, `roles`, `user_roles` and `user_profiles` tables already exist (V1, V11) and the `dev` profile seeds test accounts (docs/database-design.md §13, BCrypt `$2a$` hashes); add migration `V12` for `refresh_tokens`, `email_verification_tokens`, `password_reset_tokens` and `terms_acceptances` (additive only). Implement JPA entities for those tables and the `user` and `auth` modules: register (DRIVER role and `user_profiles` row, BR-ACC), email verification token (logged in dev, `MAIL_ENABLED=false`), login with BCrypt and lockout using the `auth.*` settings, 15-minute JWT access token (`spring-boot-starter-oauth2-resource-server`, `JWT_SECRET`), rotating refresh token in an `HttpOnly; SameSite=Strict` cookie with family revocation, logout, `GET /api/v1/me`, password reset, `ADMIN_BOOTSTRAP_EMAIL`; frontend AuthContext with in-memory access token and silent refresh, login/register/verify/reset pages, route guards. Add the bearer security scheme to the OpenAPI document and permit the public auth endpoints in `SecurityConfig` (CORS, error handling, `PageResponse`, logging and profiles already exist from Prompt 6). Include unit tests, `@WebMvcTest` security tests and Testcontainers integration tests. Update `.env.example`, docs/database-design.md, project_details.md and PROJECT_STATUS.md and commit.

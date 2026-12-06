@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding) and Phase 3 (initial database schema) done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema; **no business modules (Java entities, services, APIs) are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema; **no business modules (Java entities, services, APIs) are implemented yet.** Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -44,17 +44,22 @@ CoCharger/
 │   └── src/
 │       ├── main/java/com/evshare/
 │       │   ├── EvShareApplication.java
+│       │   ├── common/api/PageResponse.java            # standard paged response body
 │       │   ├── common/config/ClockConfig.java          # UTC Clock bean
+│       │   ├── common/config/AppProperties.java        # validated app.* settings (fail fast)
+│       │   ├── common/config/OpenApiConfig.java        # OpenAPI document metadata
 │       │   ├── common/error/                           # ErrorCode, ApiException, ErrorResponse,
 │       │   │                                           #   ErrorResponseFactory, GlobalExceptionHandler
-│       │   ├── common/web/RequestIdFilter.java         # X-Request-Id header + MDC
-│       │   └── security/SecurityConfig.java            # stateless; only /api/v1/health public
+│       │   ├── common/web/RequestIdFilter.java         # X-Request-Id header + MDC + access log line
+│       │   ├── common/web/CorsConfig.java              # CORS allow-list from CORS_ALLOWED_ORIGINS
+│       │   └── security/SecurityConfig.java            # stateless; health + API docs public, CORS
 │       ├── main/resources/
-│       │   ├── application.yml, application-dev.yml, application-prod.yml
+│       │   ├── application.yml, application-dev.yml, application-test.yml, application-prod.yml
 │       │   ├── db/migration/                           # Flyway V1–V11: schema, reference data, integrity fixes
 │       │   └── db/dev-seed/                            # R__dev_seed_data.sql (dev profile only)
 │       └── test/java/com/evshare/                      # unit, @WebMvcTest, Testcontainers IT
-│                                                       #   (database/SchemaMigrationIT, DevSeedDataIT)
+│                                                       #   (EvShareApplicationIT, ProdProfileIT,
+│                                                       #    database/SchemaMigrationIT, DevSeedDataIT)
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
 │   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
@@ -81,9 +86,21 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 ### Configuration
 
 - One `.env` at the repository root (copied from `.env.example`). The backend imports it via `spring.config.import: optional:file:../.env[.properties]` (and `./.env` when started from the root); the frontend reads it via Vite `envDir: '..'`. Only `VITE_*` values reach browser code.
-- Spring profile defaults to `dev` (`spring.profiles.default`). `SPRING_PROFILES_ACTIVE` must be a real environment variable to change it. `application-prod.yml` removes datasource defaults so production fails fast if they are missing.
-- Datasource: Hikari `READ_COMMITTED`, Hibernate `ddl-auto: validate`, `open-in-view: false`, JDBC time zone UTC. Flyway enabled (`classpath:db/migration`, migrations V1–V11). The `dev` profile adds `classpath:db/dev-seed` (development seed data); the `prod` profile pins locations to `classpath:db/migration` only.
-- Actuator: only `health` exposed at `/api/v1/health`, details/components hidden, probe groups disabled.
+- Profiles (`SPRING_PROFILES_ACTIVE`, a real environment variable; default `dev`):
+
+  | Profile | Flyway locations | OpenAPI / Swagger UI | Logs | Other |
+  |---|---|---|---|---|
+  | `dev` | `db/migration` + `db/dev-seed` | on (`OPENAPI_ENABLED` can turn off) | plain text, `com.evshare` DEBUG | DB defaults for local MySQL |
+  | `test` | `db/migration` | on | root WARN | datasource from Testcontainers |
+  | `prod` | `db/migration` only | off (`OPENAPI_ENABLED=true` to turn on) | JSON lines (`LOG_FORMAT`, default `logstash`) | `DB_URL`/`DB_USERNAME`/`DB_PASSWORD` required (no defaults); `server.forward-headers-strategy: native` for Nginx |
+- `AppProperties` (`app.*`) is a validated `@ConfigurationProperties` record: base URL, ISO 4217 currency, IANA default time zone, CORS origins (exact `scheme://host[:port]`, no wildcard). Invalid values stop startup.
+- Datasource: Hikari pool `evshare-db` (`DB_POOL_MAX_SIZE` 10, `DB_POOL_MIN_IDLE` 2, `DB_CONNECTION_TIMEOUT_MS` 10000, max lifetime 30 min), `READ_COMMITTED`. JPA: Hibernate `ddl-auto: validate`, `open-in-view: false`, `show-sql: false`, JDBC time zone UTC, batch size 50 with ordered inserts/updates. Flyway: `validate-on-migrate`, `clean-disabled`, no baseline, no out-of-order. The app does not start without a reachable, migrated MySQL.
+- JSON: Jackson 3, UTC, `NON_NULL` inclusion (optional fields omitted).
+- Server: graceful shutdown; Spring's error page/stack traces/messages never exposed (the API error body is used instead).
+- Actuator: only `health`, under `/api/v1`: `/health`, `/health/liveness` (`livenessState`), `/health/readiness` (`readinessState` + `db`, 503 when MySQL is down). Details and components are never shown.
+- CORS: `CORS_ALLOWED_ORIGINS` (comma-separated). Empty (default) registers nothing, so browsers block cross-origin calls; the SPA is same-origin. Listed origins get methods GET/POST/PUT/PATCH/DELETE/OPTIONS, headers `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Request-Id`, credentials, exposed `X-Request-Id`/`Location`/`Retry-After`, max age `CORS_MAX_AGE_SECONDS` (3600). Applied by Spring Security so preflights are answered before authentication.
+- Logging: every line has the request id (`[%X{requestId}]` in text logs, `requestId` field in JSON logs). One access line per request: method, path without query string, status, duration (health checks at DEBUG). Levels: `LOG_LEVEL_ROOT`, `LOG_LEVEL_APP`.
+- OpenAPI: springdoc 3.2.0; document `/api/v1/openapi.json`, Swagger UI `/api/v1/docs` (redirects to `/api/v1/swagger-ui/index.html`); paths `/api/**`, actuator hidden.
 
 ## 4. Database schema (implemented)
 
@@ -112,12 +129,18 @@ Deferred to their own phases: `refresh_tokens`, `email_verification_tokens`, `pa
 
 | Method & path | Auth | Response | Notes |
 |---|---|---|---|
-| `GET /api/v1/health` | public | `200 {"status":"UP"}` | Spring Boot Actuator health |
+| `GET /api/v1/health` | public | `200 {"groups":["liveness","readiness"],"status":"UP"}` | Actuator health |
+| `GET /api/v1/health/liveness` | public | `200 {"status":"UP"}` | Process is alive |
+| `GET /api/v1/health/readiness` | public | `200 {"status":"UP"}` / `503 {"status":"DOWN"}` | Includes MySQL check |
+| `GET /api/v1/openapi.json` | public when enabled | OpenAPI 3.1 JSON | dev/test only by default |
+| `GET /api/v1/docs` | public when enabled | `302` → Swagger UI | dev/test only by default |
 | any other path | – | `401 UNAUTHENTICATED` error body | Until the auth module exists |
+
+Response conventions (docs/api-conventions.md): single resources are returned as plain DTOs (no envelope); lists use `PageResponse` `{items, page, size, totalItems, totalPages}`; errors use `ErrorResponse`.
 
 Every response carries `X-Request-Id` (client value reused if it matches `[A-Za-z0-9-]{1,64}`, otherwise a 16-hex id). All errors use the body `{code, message, fieldErrors[], requestId, timestamp, details?}` (docs/api-conventions.md §5).
 
-Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `UNSUPPORTED_MEDIA_TYPE` 415, `INTERNAL_ERROR` 500. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`.
+Implemented error codes (`ErrorCode`): `VALIDATION_FAILED` 400, `MALFORMED_REQUEST` 400, `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `METHOD_NOT_ALLOWED` 405, `CONCURRENT_MODIFICATION` 409 (JPA optimistic lock), `UNSUPPORTED_MEDIA_TYPE` 415, `INTERNAL_ERROR` 500, `TRY_AGAIN` 503 (MySQL lock wait timeout / deadlock). Validation errors are reported for request bodies (`@Valid`), request parameters, path variables and headers (method validation), `@Validated` services (`ConstraintViolationException`), missing headers/parameters and wrong parameter types. Field-level codes from Bean Validation: `REQUIRED`, `INVALID_SIZE`, `INVALID_EMAIL`, `INVALID_FORMAT`, `OUT_OF_RANGE`, `INVALID`.
 
 Business endpoints: none yet. Conventions: docs/api-conventions.md (audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
 
@@ -133,7 +156,7 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 
 ## 7. Dependencies
 
-**Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, oauth2-resource-server, springdoc, imageio-webp) are added in the phase that first uses them.
+**Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime), `springdoc-openapi-starter-webmvc-ui` 3.2.0 (outside the BOM, pinned in `springdoc.version`). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, oauth2-resource-server, imageio-webp) are added in the phase that first uses them.
 
 **Frontend** (`frontend/package.json`, exact versions, `package-lock.json` committed): `react` 19.3.1, `react-dom` 19.3.1, `react-router` 8.5.3. Dev: `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `typescript` 7.0.2, `vitest` 5.1.2, `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/jest-dom` 8.0.0, `@testing-library/user-event` 14.6.14, `@types/react` 19.3.3, `@types/react-dom` 19.3.0, `@types/node` 22.20.7. `leaflet` is added with the search/map feature. ESLint is deferred (not yet added).
 
@@ -144,4 +167,5 @@ Business endpoints: none yet. Conventions: docs/api-conventions.md (audience pre
 - Business analysis and requirements documentation (Phase 0).
 - Architecture and API conventions documentation (Phase 1).
 - Initial database schema (Phase 3): Flyway migrations V1–V11 creating 33 tables with keys, constraints, indexes and reference data; validated on MySQL 8.4 (Testcontainers + standalone, clean databases) and 8.0. Development seed data for the `dev` profile. No Java entities or business logic yet.
+- Backend foundation (Prompt 6): profiles dev/test/prod, MySQL pool, JPA and Flyway settings, validated `app.*` properties, method/parameter validation errors, optimistic/pessimistic lock error mapping, `PageResponse`, request-id access logging and JSON logs in prod, CORS allow-list from environment, liveness/readiness probes (readiness checks MySQL), OpenAPI + Swagger UI (dev only by default).
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

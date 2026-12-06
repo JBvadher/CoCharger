@@ -19,6 +19,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <springdoc.version>3.2.0</springdoc.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     </properties>
@@ -27,8 +28,10 @@
       All dependency versions are pinned by the Spring Boot 4.1.3 parent BOM
       (e.g. Hibernate 7.4.15.Final, Flyway 12.4.0, MySQL Connector/J 26.10.0,
       Testcontainers 2.0.5). Dependencies outside the BOM must declare an exact version.
-      Further starters from docs/architecture.md §17 (mail, thymeleaf, oauth2 resource
-      server, springdoc, imageio-webp) are added in the phase that first needs them.
+      springdoc-openapi is outside the BOM and pinned by the springdoc.version property
+      (3.2.0 is built against Spring Boot 4.1.x). Further starters from
+      docs/architecture.md §17 (mail, thymeleaf, oauth2 resource server, imageio-webp)
+      are added in the phase that first needs them.
     -->
     <dependencies>
         <dependency>
@@ -58,6 +61,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
         <dependency>
             <groupId>com.mysql</groupId>

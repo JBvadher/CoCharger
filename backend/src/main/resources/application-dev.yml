@@ -1,4 +1,4 @@
-# Development profile: verbose SQL off by default, readable logs.
+# Development profile (default): readable console logs, API docs on, dev seed data.
 spring:
   flyway:
     # Development seed data (fictional users with documented temporary passwords,
@@ -6,6 +6,12 @@ spring:
     # Skip it by setting SPRING_FLYWAY_LOCATIONS=classpath:db/migration.
     locations: classpath:db/migration,classpath:db/dev-seed
 
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_ENABLED:true}
+  swagger-ui:
+    enabled: ${OPENAPI_ENABLED:true}
+
 logging:
   level:
-    com.evshare: DEBUG
+    com.evshare: ${LOG_LEVEL_APP:DEBUG}

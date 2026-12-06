@@ -1,0 +1,16 @@
+# Automated test profile (@ActiveProfiles("test")). The datasource is supplied by
+# Testcontainers (@ServiceConnection); no dev seed data is loaded.
+spring:
+  flyway:
+    locations: classpath:db/migration
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
+logging:
+  level:
+    root: WARN
+    com.evshare: INFO

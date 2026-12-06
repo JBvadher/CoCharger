@@ -8,6 +8,20 @@ spring:
     # Schema migrations only. Development seed data (db/dev-seed) must never run here.
     locations: classpath:db/migration
 
+server:
+  # Behind Nginx (docs/architecture.md §15.2): trust X-Forwarded-* for scheme and client IP.
+  forward-headers-strategy: native
+
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_ENABLED:false}
+  swagger-ui:
+    enabled: ${OPENAPI_ENABLED:false}
+
 logging:
+  structured:
+    format:
+      # JSON lines on stdout for journald (docs/architecture.md §15.2); MDC requestId included.
+      console: ${LOG_FORMAT:logstash}
   level:
-    root: INFO
+    com.evshare: ${LOG_LEVEL_APP:INFO}

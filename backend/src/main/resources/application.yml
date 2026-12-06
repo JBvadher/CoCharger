@@ -1,6 +1,8 @@
-# Non-secret defaults only. Values come from environment variables; for local
-# development a .env file at the repository root (or the working directory) is
-# imported automatically. See .env.example and docs/architecture.md §14.
+# Shared configuration for all profiles (dev, test, prod).
+# Only non-secret defaults live here. Every value that differs per environment comes from
+# an environment variable; for local development a .env file at the repository root (or
+# the working directory) is imported automatically. See .env.example and
+# docs/architecture.md §14. Real environment variables always win over .env.
 spring:
   application:
     name: evshare
@@ -9,33 +11,69 @@ spring:
       - optional:file:../.env[.properties]
       - optional:file:./.env[.properties]
   profiles:
+    # dev unless SPRING_PROFILES_ACTIVE is set as a real environment variable
+    # (profiles cannot be activated from the imported .env file).
     default: dev
+
+  # ---------- MySQL ----------
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/evshare?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USERNAME:evshare}
     password: ${DB_PASSWORD:}
     hikari:
+      pool-name: evshare-db
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}
+      # Below MySQL's default wait_timeout (8 h) so the server never closes a pooled connection first.
+      max-lifetime: 1800000
       transaction-isolation: TRANSACTION_READ_COMMITTED
+
+  # ---------- JPA / Hibernate ----------
   jpa:
     open-in-view: false
+    show-sql: false
     hibernate:
+      # Flyway owns the schema; Hibernate only checks that entities match it.
       ddl-auto: validate
     properties:
       hibernate:
         jdbc:
           time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+
+  # ---------- Flyway ----------
   flyway:
     enabled: true
     locations: classpath:db/migration
+    validate-on-migrate: true
+    baseline-on-migrate: false
+    out-of-order: false
+    clean-disabled: true
+
+  # ---------- JSON ----------
   jackson:
     time-zone: UTC
+    # Optional fields with no value are omitted (docs/api-conventions.md §1).
+    default-property-inclusion: non_null
 
 server:
   port: ${SERVER_PORT:8080}
+  shutdown: graceful
   error:
+    # Never leak internals; the API returns the standard error body instead.
     include-stacktrace: never
     include-message: never
+    include-binding-errors: never
+    include-exception: false
+    whitelabel:
+      enabled: false
 
+# ---------- Actuator: health only, under the API base path ----------
+# /api/v1/health (overall), /api/v1/health/liveness (process), /api/v1/health/readiness
+# (process + MySQL). Details and components are never shown publicly.
 management:
   endpoints:
     access:
@@ -50,9 +88,41 @@ management:
       show-details: never
       show-components: never
       probes:
-        enabled: false
+        enabled: true
+        add-additional-paths: false
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
 
+# ---------- OpenAPI / Swagger UI ----------
+# Off unless OPENAPI_ENABLED=true; the dev and test profiles turn it on by default.
+springdoc:
+  api-docs:
+    enabled: ${OPENAPI_ENABLED:false}
+    path: /api/v1/openapi.json
+  swagger-ui:
+    enabled: ${OPENAPI_ENABLED:false}
+    path: /api/v1/docs
+  paths-to-match: /api/**
+  show-actuator: false
+
+# ---------- Logging ----------
+# Every line carries the request id from the MDC. Levels are adjustable without a rebuild.
+logging:
+  pattern:
+    correlation: "[%X{requestId:-}] "
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.evshare: ${LOG_LEVEL_APP:INFO}
+
+# ---------- Application settings (validated at startup by AppProperties) ----------
 app:
   base-url: ${APP_BASE_URL:http://localhost:5173}
   currency: ${PLATFORM_CURRENCY:INR}
   default-time-zone: ${DEFAULT_TIME_ZONE:Asia/Kolkata}
+  cors:
+    # Comma-separated exact origins; empty = same-origin only (no CORS headers).
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+    max-age-seconds: ${CORS_MAX_AGE_SECONDS:3600}

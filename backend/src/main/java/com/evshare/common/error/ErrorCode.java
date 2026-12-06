@@ -14,8 +14,11 @@ public enum ErrorCode {
     FORBIDDEN(HttpStatus.FORBIDDEN, "You do not have permission to perform this action."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "The requested resource was not found."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported for this resource."),
+    CONCURRENT_MODIFICATION(HttpStatus.CONFLICT,
+            "This item was changed by someone else. Reload it and try again."),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "This content type is not supported."),
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred. Please try again later.");
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred. Please try again later."),
+    TRY_AGAIN(HttpStatus.SERVICE_UNAVAILABLE, "The service is busy. Please try again in a moment.");
 
     private final HttpStatus status;
     private final String defaultMessage;

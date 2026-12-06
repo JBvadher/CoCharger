@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Phase 2 (project scaffolding) complete. The frontend and backend start and talk to each other; no business features exist yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation complete (profiles, MySQL/JPA/Flyway, validation, error handling, logging, CORS, health probes, OpenAPI). The database schema exists; no authentication or business features yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -37,6 +37,17 @@ node scripts/check-prerequisites.mjs
 1. Copy `.env.example` (repository root) to `.env` in the same folder.
 2. Set `DB_PASSWORD` (and `MYSQL_ROOT_PASSWORD` if you use Docker). Other defaults work for local development.
 
+Backend settings you may want to change (all optional in development; full list with comments in `.env.example`):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | local `evshare` database | MySQL connection (required in `prod`, no defaults) |
+| `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`, `DB_CONNECTION_TIMEOUT_MS` | 10, 2, 10000 | Connection pool |
+| `CORS_ALLOWED_ORIGINS` | empty | Comma-separated exact origins allowed to call the API from another origin. Leave empty when the SPA is served from the same origin (normal case). Wildcards are rejected at startup. |
+| `OPENAPI_ENABLED` | `true` in dev, `false` in prod | Serves `/api/v1/openapi.json` and Swagger UI at `/api/v1/docs` |
+| `LOG_LEVEL_ROOT`, `LOG_LEVEL_APP` | INFO, DEBUG in dev / INFO in prod | Log levels (`LOG_LEVEL_APP` = `com.evshare`) |
+| `LOG_FORMAT` | `logstash` in prod | JSON log format in prod (`logstash`, `ecs` or `gelf`); dev logs are plain text |
+
 The single root `.env` is read by both the backend (Spring Boot `spring.config.import`) and the frontend dev server (Vite). Real environment variables override it. `.env` is git-ignored; never commit it. `VITE_*` variables are compiled into browser code and must never hold secrets.
 
 ## Development setup and run
@@ -66,7 +77,17 @@ cd backend
 ./mvnw spring-boot:run
 ```
 
-The `dev` profile is used by default. Check it: open http://localhost:8080/api/v1/health → `{"status":"UP"}`.
+The `dev` profile is used by default. If MySQL is unreachable the backend stops at startup (Flyway needs the database). Check it:
+
+| URL | Expected |
+|---|---|
+| http://localhost:8080/api/v1/health | `{"groups":["liveness","readiness"],"status":"UP"}` |
+| http://localhost:8080/api/v1/health/liveness | `{"status":"UP"}` (process is alive) |
+| http://localhost:8080/api/v1/health/readiness | `{"status":"UP"}`; `503 {"status":"DOWN"}` if MySQL is unreachable |
+| http://localhost:8080/api/v1/docs | Swagger UI (dev only) |
+| http://localhost:8080/api/v1/openapi.json | OpenAPI 3.1 document (dev only) |
+
+Profiles: `dev` (default; dev seed data, API docs on, DEBUG logs for `com.evshare`), `test` (automated tests; no seed data), `prod` (no defaults for DB credentials, API docs off, JSON logs, trusts `X-Forwarded-*` from Nginx). Select one with the real environment variable `SPRING_PROFILES_ACTIVE`.
 
 ### 3. Start the frontend (port 5173)
 
@@ -97,9 +118,10 @@ Target: a single Ubuntu LTS server (docs/architecture.md §15). Deployment scrip
 1. Build: `./mvnw verify` in `backend/` (produces `backend/target/evshare.jar`) and `npm ci && npm run build` in `frontend/` (produces `frontend/dist/`).
 2. Server: install Java 21, MySQL 8 (bound to localhost) and Nginx; create the database and user with `database/create-database.sql` using a strong password.
 3. Put production variables (see `.env.example`, plus `SPRING_PROFILES_ACTIVE=prod`) in a root-owned `/etc/evshare/evshare.env`, outside the repository.
-4. Run `java -jar evshare.jar` as a systemd service with `EnvironmentFile=/etc/evshare/evshare.env`, bound to `127.0.0.1:8080`. Flyway migrates the schema on startup.
-5. Nginx: TLS (Let's Encrypt), serve `frontend/dist/` at `/`, proxy `/api/` to `127.0.0.1:8080`, fall back to `index.html` for client-side routes.
-6. Verify `GET https://<your-domain>/api/v1/health` returns `{"status":"UP"}`.
+4. Keep `OPENAPI_ENABLED` unset (off) and `CORS_ALLOWED_ORIGINS` empty unless another origin really needs the API. Logs are JSON lines on stdout (journald), each with `requestId`.
+5. Run `java -jar evshare.jar` as a systemd service with `EnvironmentFile=/etc/evshare/evshare.env`, bound to `127.0.0.1:8080`. Flyway migrates the schema on startup.
+6. Nginx: TLS (Let's Encrypt), serve `frontend/dist/` at `/`, proxy `/api/` to `127.0.0.1:8080`, fall back to `index.html` for client-side routes.
+7. Verify `GET https://<your-domain>/api/v1/health/readiness` returns `{"status":"UP"}` (use `/api/v1/health/liveness` for process monitoring).
 
 ## Documentation
 
