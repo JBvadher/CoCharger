@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2026-12-06):** Phase 0 – business analysis only. **No application code exists yet.** Sections marked *Planned* describe the agreed target and must be updated as code is written. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2026-12-06):** Phase 0 (business analysis) and Phase 1 (architecture design) documented. **No application code exists yet.** Sections marked *Planned* describe the agreed target and must be updated as code is written. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -11,15 +11,25 @@ EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting 
 | [docs/business-requirements.md](docs/business-requirements.md) | Business model, roles, MVP vs future scope, functional requirements (`FR-*`) with acceptance criteria, non-functional requirements (`NFR-*`), open questions |
 | [docs/user-journeys.md](docs/user-journeys.md) | Journeys J01–J21 for Visitor, Driver, Host and Admin; booking and charger lifecycles |
 | [docs/business-rules.md](docs/business-rules.md) | Business rules (`BR-*`), status machines, calculations, error codes, edge cases E01–E35 |
+| [docs/architecture.md](docs/architecture.md) | Technical architecture: system, frontend, backend modules, database, auth, authorization, booking concurrency, payment, images, notifications, maps, environments, decisions AD-01..AD-10 (with Mermaid diagrams) |
+| [docs/api-conventions.md](docs/api-conventions.md) | REST conventions: versioning, URL design, status codes, error body, money/time formats, pagination, idempotency, rate limits, webhooks |
 
-## 2. Architecture (Planned)
+## 2. Architecture (Planned – see docs/architecture.md)
 
-- **Frontend:** React + TypeScript + Vite single-page app, lightweight CSS, minimal dependencies. Map rendering library to be chosen in the search phase (open-source preferred).
-- **Backend:** Java + Spring Boot (Maven Wrapper), Spring Security, Spring Data JPA / Hibernate. REST JSON API under `/api/v1`. Layered: controller → service → repository.
-- **Database:** MySQL 8+, versioned schema migrations.
-- **Payments:** one hosted payment provider (Stripe or Razorpay – decision pending), confirmation only via verified responses or signed webhooks.
-- **Email:** SMTP via environment configuration.
-- **Configuration:** `.env` files / environment variables; cross-platform (Windows, Linux, macOS).
+- **Style:** modular monolith. One Spring Boot JAR, one React SPA, one MySQL database. No microservices, brokers, caches or search engines.
+- **Frontend:** React 19 + TypeScript + Vite 8, `react-router`, Leaflet, plain CSS (tokens + CSS Modules), typed `fetch` client, Vitest + React Testing Library. Host and Admin areas lazy-loaded.
+- **Backend:** Java 21, Spring Boot 4.1.x (Maven Wrapper). Package-by-module under `com.evshare`: `common`, `security`, `auth`, `user`, `host`, `charger`, `search`, `booking`, `payment`, `earnings`, `review`, `notification`, `storage`, `geo`, `admin`. Each module: controller → service → package-private repository.
+- **Database:** MySQL 8 InnoDB, utf8mb4, `READ COMMITTED`, UTC `DATETIME(6)`, money `DECIMAL(12,2)`, Flyway migrations, Hibernate `validate`.
+- **Authentication:** BCrypt; 15-min JWT access token (in memory in SPA) + rotating opaque refresh token in `HttpOnly; SameSite=Strict` cookie; `token_version` for instant revocation.
+- **Authorization:** computed authorities `ROLE_DRIVER` / `ROLE_HOST` / `ROLE_ADMIN`; URL rules + service capability checks + owner-scoped queries (404 on foreign resources); separate DTOs for private fields.
+- **Booking concurrency:** `SELECT … FOR UPDATE` on the charger row (after the driver row) inside a `READ COMMITTED` transaction, overlap re-check, insert; unexpired holds counted in the overlap query; `Idempotency-Key` unique per driver.
+- **Payment:** `PaymentGateway` interface, Razorpay adapter (decided, AD-08), `fake` gateway for dev/test; confirmation only by verified signature/server-side fetch or signed webhook; idempotent `webhook_events`; reconciliation job.
+- **Images:** local `STORAGE_DIR` behind `FileStorage`; decoded, resized and re-encoded to JPEG (EXIF stripped); served via the API.
+- **Notifications:** transactional outbox table + scheduled SMTP sender (Thymeleaf templates); same table for in-app list.
+- **Maps:** Leaflet with configurable OSM-compatible tiles; geocoding only through the backend to a configurable Nominatim-compatible API; bounding box + Haversine search on obfuscated public coordinates.
+- **API:** REST JSON under `/api/v1`, error body `{code, message, fieldErrors[], requestId, timestamp}`, money as `{amount: "160.00", currency}` (docs/api-conventions.md).
+- **Configuration:** environment variables; `.env` imported by Spring Boot (`spring.config.import`) and Vite; production `EnvironmentFile` for systemd.
+- **Production:** single Ubuntu VM: Nginx (TLS, static SPA, `/api` proxy) + systemd service + MySQL + upload directory + nightly backups.
 
 ## 3. Folder structure
 
@@ -28,6 +38,8 @@ Current:
 ```
 CoCharger/
 ├── docs/
+│   ├── api-conventions.md
+│   ├── architecture.md
 │   ├── business-requirements.md
 │   ├── business-rules.md
 │   └── user-journeys.md
@@ -37,34 +49,36 @@ CoCharger/
 └── README.md
 ```
 
-Planned additions: `backend/` (Spring Boot), `frontend/` (Vite React), `.env.example`, `deploy/` (Ubuntu production scripts, isolated from application code).
+Planned additions (layout in docs/architecture.md §2.2 and §3.1): `backend/` (Spring Boot, Maven Wrapper), `frontend/` (Vite React), `.env.example`, optional `compose.yaml` (local MySQL only), `deploy/` (Ubuntu production scripts, isolated from application code).
 
 ## 4. Domain entities (Planned, conceptual)
 
 | Entity | Key attributes | Notes |
 |---|---|---|
-| User | id, email, passwordHash, fullName, phone, status, emailVerifiedAt, roles | One user can be Driver and Host (BR-ACC-04) |
+| User | id, email, passwordHash, fullName, phone, status, emailVerifiedAt, roles, tokenVersion, failedLoginCount, loginLockedUntil | One user can be Driver and Host (BR-ACC-04) |
 | HostProfile | userId, displayName, bio, payout account (encrypted), status, termsAcceptedAt | Host capability |
 | Vehicle | id, userId, make, model, year, connectorTypes, batteryKwh, plate, isDefault | |
 | Charger | id, hostId, title, description, chargerType, connectorTypes, powerKw, tethered, parkingType, address fields, exact lat/lng, public lat/lng, locality, timeZone, hourlyRate DECIMAL(12,2), minimumPrice DECIMAL(12,2), status, published, avgRating, reviewCount | Exact location private (BR-PRIV) |
 | ChargerPhoto | id, chargerId, storagePath, sortOrder | |
 | AvailabilityWindow | id, chargerId, dayOfWeek, startTime, endTime | Local time of charger |
 | AvailabilityBlock | id, chargerId, startUtc, endUtc, reason | |
-| Booking | id, reference, chargerId, driverId, vehicleSnapshot, startUtc, endUtc, durationMinutes, totalAmount DECIMAL(12,2), currency, commissionRate DECIMAL(5,2), cancellation policy snapshot, status, holdExpiresAt, checkInAt, completedAt | BR-BOOK |
+| Booking | id, reference, chargerId, driverId, vehicleSnapshot, startUtc, endUtc, durationMinutes, totalAmount DECIMAL(12,2), currency, commissionRate DECIMAL(5,2), cancellation policy snapshot, status, holdExpiresAt, checkInAt, completedAt, idempotencyKey, version | BR-BOOK |
 | PaymentTransaction | id, bookingId, type (PAYMENT/REFUND), status, amount DECIMAL(12,2), currency, provider, providerRef, idempotencyKey | |
 | WebhookEvent | providerEventId (unique), type, receivedAt, processedAt | Idempotency (BR-PAY-06) |
 | EarningEntry | id, hostId, bookingId, gross, commission, net (all DECIMAL(12,2)), status, availableAt, payoutId | BR-EARN |
 | Payout | id, hostId, amount DECIMAL(12,2), externalReference, paidAt, recordedBy | |
 | Review | id, bookingId (unique), chargerId, driverId, rating, comment, hidden, hiddenReason | |
 | Issue | id, bookingId, reporterId, type, description, status, resolution, refundAmount | |
+| RefreshToken | id, userId, tokenHash, familyId, expiresAt, revokedAt | Auth (architecture §5) |
+| Notification | id, userId, channel (EMAIL/IN_APP), template, payload, status, attempts, nextAttemptAt, sentAt, readAt | Outbox (architecture §10) |
 | PlatformSetting | key, value, updatedBy, updatedAt | FR-ADM-08 |
 | AuditLog | id, actorId, action, targetType, targetId, details, createdAt | |
 
-Detailed table definitions will be added here when the schema is implemented.
+Planned table groups, key unique constraints and indexes: docs/architecture.md §4. Detailed column definitions will be added here when the Flyway migrations are written.
 
 ## 5. API endpoints
 
-None implemented yet. API conventions agreed: REST under `/api/v1`, error body `{code, message, fieldErrors[]}` (NFR-25), error codes listed in docs/business-rules.md §5.
+None implemented yet. Conventions: docs/api-conventions.md (REST under `/api/v1`, audience prefixes `/public`, `/host`, `/admin`, `/webhooks`; error body `{code, message, fieldErrors[], requestId, timestamp}`; money as decimal strings). Booking error codes: docs/business-rules.md §5. Representative endpoint map: docs/api-conventions.md §3.3.
 
 ## 6. Key business rules (summary)
 
@@ -78,8 +92,9 @@ None implemented yet. API conventions agreed: REST under `/api/v1`, error body `
 
 ## 7. Dependencies
 
-None yet (no application code).
+None installed yet (no application code). Planned dependency list with reasons: docs/architecture.md §17. Exact versions are pinned when each project is scaffolded.
 
 ## 8. Implemented functionality
 
-- Business analysis and requirements documentation (Phase 0). No application features implemented.
+- Business analysis and requirements documentation (Phase 0).
+- Architecture and API conventions documentation (Phase 1). No application features implemented.

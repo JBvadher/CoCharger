@@ -324,10 +324,10 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 
 | # | Item | Current assumption |
 |---|---|---|
-| Q1 | Launch country and currency | Configurable; default INR. Confirm before the payment phase. |
-| Q2 | Payment provider | Stripe or Razorpay, chosen in the payment phase. Requirements are provider-agnostic. |
+| Q1 | Launch country and currency | **Decided:** India, INR (configurable). See architecture AD-09. |
+| Q2 | Payment provider | **Decided:** Razorpay, behind a provider-neutral interface. See architecture AD-08. |
 | Q3 | Commission on top or deducted | Deducted from Host price (as on reference site). Driver pays the listed price. |
-| Q4 | Taxes (GST/VAT) on commission or bookings | Out of MVP; amounts are tax-inclusive. Revisit with an accountant before launch. |
-| Q5 | Map and geocoding provider | Open-source map (e.g. Leaflet + OpenStreetMap tiles) to keep dependencies and cost low; geocoding provider chosen in the search phase. |
+| Q4 | Taxes (GST/VAT) on commission or bookings | **Decided for MVP:** out of scope, amounts tax-inclusive. Review with an accountant before public launch. |
+| Q5 | Map and geocoding provider | **Decided:** Leaflet + configurable OSM-compatible tiles; backend-proxied Nominatim-compatible geocoding. See architecture AD-07. |
 | Q6 | Host identity verification | Manual Admin review of listings in MVP; KYC future (FE-05). |
 | Q7 | Booking mode | Instant booking only in MVP. |
