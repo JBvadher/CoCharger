@@ -51,7 +51,7 @@ Paths are grouped by audience so URL-level security rules stay simple (see archi
 
 ### 3.2 Naming
 
-- Plural nouns, lowercase, hyphen-separated: `/host/chargers/{chargerId}/availability-windows`.
+- Plural nouns, lowercase, hyphen-separated: `/host/chargers/{chargerId}/photos`.
 - Path identifiers: numeric ids for most resources; **booking reference** for bookings (`/bookings/EVS-7K3Q9P`).
 - Nesting at most two levels (`/host/chargers/{id}/photos/{photoId}`).
 - Actions that are state transitions and not plain updates use a verb sub-resource with `POST`:
@@ -82,6 +82,7 @@ Illustrative only – the full list is produced per module during implementation
 | `GET /bookings/{ref}/cancellation-preview`, `POST /bookings/{ref}/cancel` | Cancellation | FR-CANC |
 | `GET/PATCH /host/profile`, payout details | Host onboarding (payouts) | FR-HOST-02/04 |
 | `GET/POST /host/chargers`, `GET/PUT /host/chargers/{id}`, `POST /host/chargers/{id}/submit` / `pause` / `resume` / `archive`, `POST /host/chargers/{id}/photos`, `GET/DELETE /host/chargers/{id}/photos/{photoId}`, `POST …/photos/{photoId}/cover` | Listings (implemented, Prompt 11) | FR-CHG |
+| `GET/POST/PUT /host/chargers/{id}/availability`, `GET …/availability/calendar`, `POST …/availability/validate`, `POST /host/chargers/{id}/availability/blocks`, `DELETE …/blocks/{blockId}`, `PUT/DELETE …/availability/closure`; `POST /chargers/{id}/availability/validate` (signed-in users); `GET/PUT /admin/chargers/{id}/availability` | Availability (implemented, Prompt 12; replaces the planned `availability-windows` / `blocks` paths) | FR-AVL |
 | `GET /admin/chargers?status=SUBMITTED`, `GET/PUT /admin/chargers/{id}`, `POST /admin/chargers/{id}/start-review` / `approve` / `reject` / `suspend` / `reinstate` / `archive` | Approval (implemented as an API, Prompt 11) | FR-APPR |
 | `POST /webhooks/razorpay` | Provider events | FR-PAY-03/04 |
 

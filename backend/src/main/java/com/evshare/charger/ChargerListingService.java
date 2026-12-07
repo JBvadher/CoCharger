@@ -42,9 +42,10 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Rules: only a VERIFIED host may create, edit, submit or publish listings (BR-CHG-04); a
  * SUSPENDED host may still pause or archive. Drafts may be incomplete; submission needs every
- * required field, a price and at least one photo. A material edit of an approved listing sends
- * it back to review and hides it (BR-CHG-05). Every change locks the host row (when the host
- * acts) and then the listing row, so parallel edits and admin decisions run one at a time.
+ * required field, a price, at least one photo and a weekly availability window. A material
+ * edit of an approved listing sends it back to review and hides it (BR-CHG-05). Every change
+ * locks the host row (when the host acts) and then the listing row, so parallel edits and admin
+ * decisions run one at a time.
  */
 @Service
 class ChargerListingService {
@@ -65,12 +66,14 @@ class ChargerListingService {
     private final AppProperties app;
     private final EntityManager entityManager;
     private final Clock clock;
+    private final AvailabilityRuleRepository availabilityRules;
 
     ChargerListingService(ChargerRepository chargers, ChargerPricingRepository pricing, ChargerImageRepository images,
                           AmenityRepository amenities, ChargerPhotos photos, ChargerViews views,
                           ChargerProperties properties, HostDirectory hosts, AddressDirectory addresses,
                           ConnectorTypeService connectorTypes, AppProperties app, EntityManager entityManager,
-                          Clock clock) {
+                          Clock clock, AvailabilityRuleRepository availabilityRules) {
+        this.availabilityRules = availabilityRules;
         this.chargers = chargers;
         this.pricing = pricing;
         this.images = images;
@@ -120,6 +123,7 @@ class ChargerListingService {
                     Map.of("maxListings", max));
         }
         Charger charger = new Charger(host.hostProfileId());
+        charger.setTimeZone(app.defaultTimeZone().getId());
         charger.apply(values);
         chargers.saveAndFlush(charger);
         applyChanges(charger, host.userId(), values, caller.id());
@@ -146,7 +150,7 @@ class ChargerListingService {
         }
         List<String> missing = ChargerViews.missingFields(charger,
                 pricing.findByChargerIdAndEffectiveToIsNull(charger.getId()).isPresent(),
-                images.countByChargerId(charger.getId()));
+                images.countByChargerId(charger.getId()), availabilityRules.existsByChargerId(charger.getId()));
         if (!missing.isEmpty()) {
             throw new ApiException(ErrorCode.CHARGER_LISTING_INCOMPLETE,
                     ErrorCode.CHARGER_LISTING_INCOMPLETE.defaultMessage(), Map.of("missingFields", missing));
@@ -260,7 +264,7 @@ class ChargerListingService {
         savePrice(charger, values, actorUserId, now);
         if (!status.allowsIncomplete()) {
             List<String> missing = ChargerViews.missingFields(charger, values.hourlyRate() != null,
-                    images.countByChargerId(charger.getId()));
+                    images.countByChargerId(charger.getId()), availabilityRules.existsByChargerId(charger.getId()));
             if (!missing.isEmpty()) {
                 // Rolls the whole change back, including any address or price row written above.
                 throw new ApiException(ErrorCode.CHARGER_LISTING_INCOMPLETE,

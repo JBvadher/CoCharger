@@ -88,7 +88,7 @@ class ChargerListingIT {
         assertThat(draft.body.get("status").asString()).isEqualTo("DRAFT");
         assertThat(draft.body.get("canSubmit").asBoolean()).isFalse();
         assertThat(texts(draft.body.get("missingFields"))).containsExactly("description", "propertyType", "address",
-                "chargerType", "connectorTypes", "powerKw", "parkingType", "pricing", "photos");
+                "chargerType", "connectorTypes", "powerKw", "parkingType", "pricing", "photos", "availability");
         Res early = post("/api/v1/host/chargers/" + id + "/submit", null, host.token);
         assertThat(early.status).isEqualTo(422);
         assertThat(early.code()).isEqualTo("CHARGER_LISTING_INCOMPLETE");
@@ -109,7 +109,7 @@ class ChargerListingIT {
         Res complete = put("/api/v1/host/chargers/" + id, listing(80), host.token);
         assertThat(complete.status).as(complete.raw).isEqualTo(200);
         assertThat(complete.body.get("status").asString()).isEqualTo("DRAFT");
-        assertThat(texts(complete.body.get("missingFields"))).containsExactly("photos");
+        assertThat(texts(complete.body.get("missingFields"))).containsExactly("photos", "availability");
         assertThat(complete.body.get("address").get("city").asString()).isEqualTo("Bengaluru");
         assertThat(complete.body.get("pricing").get("currency").asString()).isEqualTo("INR");
         assertThat(complete.body.get("pricing").get("hourlyRate").decimalValue()).isEqualByComparingTo("80.00");
@@ -145,7 +145,9 @@ class ChargerListingIT {
         Res cover = post("/api/v1/host/chargers/" + id + "/photos/" + secondId + "/cover", null, host.token);
         assertThat(cover.body.get("photos").get(1).get("cover").asBoolean()).isTrue();
         assertThat(cover.body.get("photos").get(0).get("cover").asBoolean()).isFalse();
-        assertThat(cover.body.get("canSubmit").asBoolean()).isTrue();
+        // Everything but the weekly availability is in place.
+        assertThat(cover.body.get("canSubmit").asBoolean()).isFalse();
+        assertThat(texts(cover.body.get("missingFields"))).containsExactly("availability");
 
         // Ownership: other hosts and anonymous callers cannot see or change it.
         Account other = host(true);
@@ -157,7 +159,11 @@ class ChargerListingIT {
         assertThat(get("/api/v1/host/chargers/" + id, null).status).isEqualTo(401);
         assertThat(get("/api/v1/admin/chargers", host.token).status).isEqualTo(403);
 
-        // Submit; locked while waiting for review.
+        // Submit (weekly availability is required); locked while waiting for review.
+        Res noSchedule = post("/api/v1/host/chargers/" + id + "/submit", null, host.token);
+        assertThat(noSchedule.status).isEqualTo(422);
+        assertThat(noSchedule.raw).contains("availability");
+        setAvailability(host, id);
         Res submitted = post("/api/v1/host/chargers/" + id + "/submit", null, host.token);
         assertThat(submitted.status).as(submitted.raw).isEqualTo(200);
         assertThat(submitted.body.get("status").asString()).isEqualTo("SUBMITTED");
@@ -322,9 +328,17 @@ class ChargerListingIT {
         assertThat(created.status).as(created.raw).isEqualTo(201);
         long id = created.body.get("id").asLong();
         assertThat(upload(host.token, id, TestImages.image("jpeg", 800, 600)).status).isEqualTo(200);
+        setAvailability(host, id);
         Res submitted = post("/api/v1/host/chargers/" + id + "/submit", null, host.token);
         assertThat(submitted.status).as(submitted.raw).isEqualTo(200);
         return id;
+    }
+
+    private void setAvailability(Account host, long id) throws Exception {
+        Res set = post("/api/v1/host/chargers/" + id + "/availability", Map.of("weeklySchedule", Map.of(
+                "operatingDays", List.of("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"),
+                "dailyStart", "08:00", "dailyEnd", "20:00")), host.token);
+        assertThat(set.status).as(set.raw).isEqualTo(201);
     }
 
     private void assertNotPublished(long id) {

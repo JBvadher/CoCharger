@@ -35,6 +35,22 @@ interface ChargerRepository extends JpaRepository<Charger, Long> {
                AND end_at > :now""", nativeQuery = true)
     long countActiveBookings(@Param("chargerId") long chargerId, @Param("now") Instant now);
 
+    /**
+     * Discoverable listing (BR-CHG-07): PUBLISHED, its host VERIFIED and the host's account
+     * ACTIVE. Returns 1 or 0.
+     */
+    @Query(value = """
+            SELECT COUNT(*) FROM chargers c
+              JOIN host_profiles h ON h.id = c.host_profile_id
+              JOIN users u ON u.id = h.user_id
+             WHERE c.id = :chargerId AND c.status = 'PUBLISHED' AND h.status = 'VERIFIED'
+               AND u.status = 'ACTIVE'""", nativeQuery = true)
+    long countDiscoverable(@Param("chargerId") long chargerId);
+
+    default boolean isDiscoverable(long chargerId) {
+        return countDiscoverable(chargerId) > 0;
+    }
+
     /** Listing limit per host (BR-CHG-08), an admin-editable platform setting. */
     @Query(value = "SELECT setting_value FROM system_settings WHERE setting_key = 'host.max_chargers'",
             nativeQuery = true)

@@ -59,13 +59,17 @@ class ChargerListingServiceTest {
     final AddressDirectory addresses = mock(AddressDirectory.class);
     final ConnectorTypeService connectorTypes = mock(ConnectorTypeService.class);
     final AppProperties app = mock(AppProperties.class);
+    final AvailabilityRuleRepository availabilityRules = mock(AvailabilityRuleRepository.class);
     final ChargerListingService service = new ChargerListingService(chargers, pricing, images, amenities,
             mock(ChargerPhotos.class), mock(ChargerViews.class), new ChargerProperties(5_242_880, 10, 1920), hosts,
-            addresses, connectorTypes, app, mock(EntityManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
+            addresses, connectorTypes, app, mock(EntityManager.class), Clock.fixed(NOW, ZoneOffset.UTC),
+            availabilityRules);
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void catalog() {
+        when(availabilityRules.existsByChargerId(anyLong())).thenReturn(true);
+        when(app.defaultTimeZone()).thenReturn(java.time.ZoneId.of("Asia/Kolkata"));
         when(connectorTypes.requireActive(anyCollection(), anyString()))
                 .thenAnswer(inv -> new TreeSet<>((Collection<String>) inv.getArgument(0)));
         when(connectorTypes.currents(anyCollection())).thenAnswer(inv -> {

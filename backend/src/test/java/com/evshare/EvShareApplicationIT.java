@@ -59,7 +59,7 @@ class EvShareApplicationIT {
         assertThat(jdbc.queryForObject("SELECT VERSION()", String.class)).startsWith("8.");
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IS NOT NULL", Integer.class))
-                .isEqualTo(16);
+                .isEqualTo(17);
         assertThat(jdbc.queryForObject("SELECT @@session.transaction_isolation", String.class))
                 .isEqualTo("READ-COMMITTED");
     }

@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) are implemented in the backend. The frontend has no login or profile pages yet; no charger search or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) are implemented in the backend. The frontend has no login or profile pages yet; no charger search or booking features. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -116,6 +116,7 @@ Open http://localhost:5173. The home page shows "Backend: UP" when the backend i
 - Swagger UI (`/api/v1/docs`): call `POST /api/v1/auth/login`, copy `accessToken`, press **Authorize** and paste it.
 - Profile APIs (`/api/v1/users`, `/api/v1/profile`, `/api/v1/addresses`) are listed in Swagger UI under Users, Profile and Addresses; `admin@evshare.test` can call the admin user search `GET /api/v1/users`.
 - Vehicle APIs (`/api/v1/vehicles`) are listed under Vehicles; the connector type list `GET /api/v1/public/connector-types` (Reference data) needs no login. `driver1@evshare.test` and `driver2@evshare.test` have seeded vehicles.
+- Charger listing and availability APIs (`/api/v1/host/chargers`, `/api/v1/host/chargers/{id}/availability`) are listed under Host: charger listings and Host: charger availability; log in as `host1@evshare.test`. Availability times are `HH:mm` in the listing's time zone (default `Asia/Kolkata`); interval checks accept `2026-12-10T10:00` (listing time) or ISO instants with `Z`/offset.
 - New registrations: the verification link is printed in the backend log (`[dev mail] Email verification for …`); post the part after `#token=` to `POST /api/v1/auth/verify-email` as `{"token": "…"}`. Password reset links work the same way.
 
 ## Tests and builds

@@ -55,10 +55,11 @@ Values marked **(setting)** are platform settings an Admin can change (FR-ADM-08
 |---|---|
 | BR-AVL-01 | Time granularity is 30 minutes. Window and booking times are on :00 or :30. |
 | BR-AVL-02 | Weekly windows are defined in the charger's local time zone. A window may end at 24:00. Windows on the same day must not overlap. A booking may span two adjacent windows (e.g. Mon 20:00–24:00 and Tue 00:00–06:00) if continuous. |
-| BR-AVL-03 | A slot is bookable only if: entirely inside availability windows; not inside any block; not overlapping any booking in `PENDING_PAYMENT` (unexpired), `CONFIRMED` or `IN_PROGRESS`; start ≥ now + 30 min (setting: minimum lead time); start ≤ now + 30 days (setting: booking horizon). |
+| BR-AVL-03 | A slot is bookable only if: entirely inside availability windows; not inside any block; not overlapping any booking in `PENDING_PAYMENT` (unexpired), `CONFIRMED` or `IN_PROGRESS`; start ≥ now + 30 min (setting: minimum lead time); start ≤ now + 30 days (setting: booking horizon); not during a temporary closure. Each listing may narrow these limits (longer minimum notice, shorter advance window, longer minimum or shorter maximum duration) but never widen them (Prompt 12). |
 | BR-AVL-04 | Two bookings overlap when `newStart < existingEnd AND newEnd > existingStart`. Back-to-back bookings (end = next start) are allowed. |
-| BR-AVL-05 | A Host cannot create a block that overlaps a `CONFIRMED` booking; they must cancel the booking first (Host-cancellation rules apply). |
-| BR-AVL-06 | On DST changes, local wall-clock windows are kept; a non-existent local time (spring forward) is not offered; a repeated local hour (fall back) is offered once, using the first occurrence. |
+| BR-AVL-05 | A Host cannot create a block or temporary closure that overlaps a booking in `CONFIRMED`, `IN_PROGRESS` or unexpired `PENDING_PAYMENT`; they must cancel the booking first (Host-cancellation rules apply). |
+| BR-AVL-06 | On DST changes, local wall-clock windows are kept; a non-existent local time (spring forward) is not offered; a repeated local hour (fall back) is offered once, using the first occurrence (a booking may run through it but not start at its second occurrence). |
+| BR-AVL-07 | Blocks are `BLOCKED` (host-blocked dates or times) or `HOLIDAY`. Whole-day blocks follow their local dates if the listing's time zone changes; time-range blocks keep their instants. A temporary closure has a start and an optional end (open until the host reopens). |
 
 ## 5. Booking (BR-BOOK)
 

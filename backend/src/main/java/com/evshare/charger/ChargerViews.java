@@ -17,9 +17,11 @@ class ChargerViews {
     private final ChargerPricingRepository pricing;
     private final ChargerImageRepository images;
     private final AmenityRepository amenities;
+    private final AvailabilityRuleRepository availability;
 
     ChargerViews(AddressDirectory addresses, HostDirectory hosts, ChargerPricingRepository pricing,
-                 ChargerImageRepository images, AmenityRepository amenities) {
+                 ChargerImageRepository images, AmenityRepository amenities, AvailabilityRuleRepository availability) {
+        this.availability = availability;
         this.addresses = addresses;
         this.hosts = hosts;
         this.pricing = pricing;
@@ -28,10 +30,10 @@ class ChargerViews {
     }
 
     /**
-     * Required details that are missing (BR-CHG-04). Order follows the listing form. Weekly
-     * availability is added to this check by the availability module.
+     * Required details that are missing (BR-CHG-04). Order follows the listing form; weekly
+     * availability ({@code availability}) is set on its own endpoint and comes last.
      */
-    static List<String> missingFields(Charger c, boolean hasPrice, long photoCount) {
+    static List<String> missingFields(Charger c, boolean hasPrice, long photoCount, boolean hasAvailability) {
         List<String> missing = new ArrayList<>();
         if (c.getDescription() == null) {
             missing.add("description");
@@ -60,6 +62,9 @@ class ChargerViews {
         if (photoCount == 0) {
             missing.add("photos");
         }
+        if (!hasAvailability) {
+            missing.add("availability");
+        }
         return missing;
     }
 
@@ -80,7 +85,8 @@ class ChargerViews {
         List<AmenityResponse> amenityList = amenities.findAllById(c.getAmenityIds()).stream()
                 .sorted((a, b) -> Integer.compare(a.getSortOrder(), b.getSortOrder()))
                 .map(AmenityResponse::of).toList();
-        List<String> missing = missingFields(c, price != null, photos.size());
+        List<String> missing = missingFields(c, price != null, photos.size(),
+                availability.existsByChargerId(c.getId()));
         boolean canSubmit = missing.isEmpty() && c.getStatus().allowsIncomplete();
         return new ChargerListingResponse(c.getId(), c.getHostProfileId(), host.displayName(), c.getStatus(),
                 c.getName(), c.getDescription(), c.getPropertyType(), address, location, c.getChargerType(),

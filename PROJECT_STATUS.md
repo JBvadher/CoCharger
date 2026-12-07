@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2026-12-06 (Prompt 11)_
+_Last updated: 2026-12-07 (Prompt 12)_
 
 ## Current phase
 
-**Charger listing management (Prompt 11, backend): complete.** On top of Prompts 7–10 (auth, users, profile, addresses, vehicles, host onboarding): a VERIFIED host creates charger listings (saved as drafts), completes them (name, description, property type, address with PIN code and coordinates, charger type, connector types, power, manufacturer, model, number of connectors, parking details, amenities, hourly pricing, photos), submits them for approval, publishes, pauses, resumes and archives them; admins moderate them through an API (queue, review, approve, reject, suspend, reinstate, edit, archive). Listing statuses DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PUBLISHED, PAUSED, SUSPENDED, ARCHIVED. Implemented and tested against MySQL. Still no frontend pages (the frontend auth prompt is pending), no availability, search or booking modules, and no public listing endpoint, so nothing is publicly discoverable yet.
+**Charger availability management (Prompt 12, backend): complete.** On top of Prompts 7–11 (auth, users, profile, addresses, vehicles, host onboarding, charger listings): hosts configure per listing a time zone (default Asia/Kolkata), weekly operating days with daily start/end times, custom availability intervals, minimum/maximum booking duration, advance booking window and minimum booking notice; they block dates or time ranges, add holidays, close a listing temporarily, view a calendar of open hours and validate requested intervals. Admins read and replace availability; signed-in drivers can validate an interval on a published listing. Submitting a listing now needs a weekly availability window. Implemented and tested against MySQL. Still no frontend pages, no public discovery/search, no slot listing, booking creation, booking confirmation or payment.
 
 ## Completed prompts
 
@@ -360,6 +360,57 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 12 – Charger availability management (2026-12-07)
+
+**Scope:** host configuration of weekly operating days, daily start and end time, custom availability intervals, blocked dates, holidays, temporary closure, minimum and maximum booking duration, advance booking window and minimum booking notice; APIs to create, update and view availability rules, block and unblock dates and validate requested intervals; correct time zone conversion with Asia/Kolkata as the default and a configurable time zone per listing; comprehensive interval validation tests. No payment or booking confirmation. Built on branch `claude/project-thread-pf2r8j` (Prompt 11), committed on `claude/project-thread-bxl5t0`, reusing the V3 tables `availability_rules` and `charger_blocked_periods`, `chargers.time_zone` and the platform settings in `system_settings`.
+
+**Decisions (made without asking, per the user's instruction)**
+- Module: availability lives in the `charger` package (architecture §3 lists it there) and uses the same charger row lock as listings and the future booking module.
+- Weekly schedule = union of a simple `weeklySchedule` (operating days + daily start/end; an end before the start runs overnight into the next day, `00:00`/`24:00` = midnight) and `customWindows`; times `HH:mm` on :00/:30; same-day overlaps rejected, touching windows merged; ≥ 1 window required. `POST` creates (409 once set), `PUT` replaces everything (omitted rules return to the platform default; omitted time zone kept).
+- Booking rules are per listing, nullable (= platform setting), and may only narrow the platform settings (`booking.min_duration_minutes`, `booking.max_duration_minutes`, `booking.horizon_days`, `booking.min_lead_minutes`); when read they are clamped to the current platform values. Multiples of 30; notice shorter than the advance window; maximum notice 14 days.
+- Time zone: IANA region ids only (fixed offsets and abbreviations such as `IST` rejected); host and admin can change it (FR-AVL-03 updated). Windows stay wall-clock; whole-day blocks keep local dates and move with a zone change; time-range blocks keep their instants.
+- Requested times: ISO instants with `Z`/offset, or local date-times without offset read in the listing's zone (a non-existent DST local time is rejected, a repeated one means its first occurrence). Durations are real elapsed minutes. A repeated (fall-back) hour may be booked through but not started at its second occurrence (BR-AVL-06 clarified).
+- Blocks: type `BLOCKED` or `HOLIDAY`, whole local days (`startDate`..`endDate` inclusive) or a 30-minute-grid time range; ≤ 366 days, ≤ 100 not-yet-ended blocks per listing, must not have ended. Temporary closure: one per listing on the `chargers` row, from now or a given time, until a time or until reopened. Blocks and closures may not cover CONFIRMED, IN_PROGRESS or unexpired PENDING_PAYMENT bookings (`409 BLOCK_OVERLAPS_BOOKING`, BR-AVL-05 widened from CONFIRMED only).
+- Who: schedule/rules/time zone follow the listing edit rules (VERIFIED host; DRAFT, REJECTED, APPROVED, PUBLISHED, PAUSED) and are non-material (an approved listing stays approved). Blocks and closure: any status except ARCHIVED, also for a suspended host (they only remove time, like pause). Admins: view, calendar, validate, audited replace (`CHARGER_AVAILABILITY_UPDATED`); no admin block endpoints.
+- Validation reports all broken rules at once with stable codes from architecture §7.2 (`INVALID_TIME_STEP`, `INVALID_DURATION`, `LEAD_TIME_TOO_SHORT`, `BEYOND_BOOKING_HORIZON`, `OUTSIDE_AVAILABILITY`, `SLOT_BLOCKED`, `SLOT_UNAVAILABLE`) plus `CHARGER_NOT_AVAILABLE` and `TEMPORARILY_CLOSED`; it reserves nothing (the booking module re-checks under the lock). The driver endpoint `POST /api/v1/chargers/{id}/availability/validate` answers only for discoverable listings (PUBLISHED, VERIFIED host, ACTIVE account), otherwise 404.
+- FR-AVL-05: a schedule change never touches bookings; the availability view reports `bookingsOutsideSchedule`.
+- The calendar shows open hours (windows minus blocks and closure) per local date, up to 31 days; bookings, notice and advance window are left to the slot endpoint of the booking prompt.
+
+**Implemented**
+1. **Migration V17**: `chargers.min_booking_minutes`, `max_booking_minutes`, `advance_booking_days`, `min_notice_minutes`, `closed_from`, `closed_until`, `closure_reason`; `charger_blocked_periods.block_type`, `start_date`, `end_date`; 8 check constraints.
+2. **Host API** `/api/v1/host/chargers/{id}/availability`: `GET`, `POST`, `PUT`, `GET /calendar`, `POST /validate`, `POST /blocks`, `DELETE /blocks/{blockId}`, `PUT /closure`, `DELETE /closure`.
+3. **Admin API** `/api/v1/admin/chargers/{id}/availability`: `GET`, `PUT` (audited), `GET /calendar`, `POST /validate`.
+4. **Driver API** `POST /api/v1/chargers/{id}/availability/validate`.
+5. **Listing submission** requires ≥ 1 weekly window (`missingFields` ends with `availability`); new listings take `app.default-time-zone`.
+6. **Errors**: `AVAILABILITY_ALREADY_SET` 409, `BLOCK_OVERLAPS_BOOKING` 409, `AVAILABILITY_BLOCK_LIMIT_REACHED` 422; field codes `INVALID_TIME`, `INVALID_TIME_STEP`, `EMPTY_WINDOW`, `INVALID_WINDOW`, `OVERLAPPING_WINDOWS`, `NO_AVAILABILITY_WINDOWS`, `INVALID_TIME_ZONE`, `INVALID_BOOKING_RULE`, `INVALID_DATE_TIME`, `INVALID_INTERVAL`, `DATES_OR_TIMES`, `BLOCK_IN_PAST`, `BLOCK_TOO_LONG`, `INVALID_RANGE`.
+
+**Files created**
+- `backend/src/main/resources/db/migration/V17__charger_availability_management.sql`
+- `backend/src/main/java/com/evshare/charger/`: `AvailabilityRule`, `AvailabilityRuleRepository`, `BlockedPeriod`, `BlockedPeriodRepository`, `BlockType`, `WeeklyWindow`, `BookingRules`, `PlatformBookingSettings`, `ChargerAvailability`, `AvailabilityService`, `AvailabilityRequest`, `BlockRequest`, `ClosureRequest`, `IntervalCheckRequest`, `AvailabilityResponse`, `AvailabilityCalendarResponse`, `IntervalCheckResponse`, `HostAvailabilityController`, `AdminAvailabilityController`, `ChargerAvailabilityController`
+- Tests: `charger/ChargerAvailabilityTest`, `charger/WeeklyWindowTest`, `charger/AvailabilityRulesTest`, `charger/AvailabilityIT`
+
+**Files modified**
+- `charger/Charger.java` (time zone, booking rules, closure), `charger/ChargerListingService.java` (default time zone, availability required to submit), `charger/ChargerViews.java` (`availability` missing field), `charger/ChargerRepository.java` (`isDiscoverable`), `common/error/ErrorCode.java`
+- Tests: `charger/ChargerListingIT`, `charger/ChargerListingServiceTest`, `database/SchemaMigrationIT` (17 migrations, V17 constraint test, DATE allowed for block dates), `EvShareApplicationIT`
+- Docs: `README.md`, `project_details.md`, `PROJECT_STATUS.md`, `docs/database-design.md`, `docs/api-conventions.md`, `docs/business-rules.md` (BR-AVL-03/05/06 clarified, BR-AVL-07 added), `docs/business-requirements.md` (FR-CHG-06, FR-AVL-03)
+
+**Dependencies added/changed:** none. Frontend not changed.
+
+**Database changes:** V17 as above; totals 38 tables, 72 FKs, 125 checks, 154 indexes. Dev seed unchanged (its 26 rules and listings remain valid; seeded listings use platform defaults).
+
+**Tests executed (actual results)**
+- `./mvnw verify` (full suite, Linux, Docker + MySQL 8.4 Testcontainers): BUILD SUCCESS. Unit/slice **347/347 passed** (new: ChargerAvailabilityTest 44, WeeklyWindowTest 34, AvailabilityRulesTest 41; ChargerListingServiceTest 12 updated); integration **87/87 passed** (new: AvailabilityIT 2; SchemaMigrationIT 31, ChargerListingIT 3, DevSeedDataIT, EvShareApplicationIT and the other ITs unchanged and passing).
+- Interval validation coverage: inside/outside weekly windows, window edges, overnight continuity (Saturday→Sunday) and non-continuous midnight, no windows, 30-minute grid in local time (incl. Asia/Kathmandu +05:45), inclusive duration limits, minimum notice and past starts, inclusive advance window, half-open block overlap and back-to-back, whole-day holidays, open-ended and dated closures, existing bookings (confirmed, unexpired and expired holds), all violations reported in order, reversed intervals, same instant valid in one zone and not another, DST spring-forward (real duration, non-existent windows) and fall-back (repeated hour), parsing of UTC/offset/local times, zone ids, booking-rule limits and clamping, calendar subtraction of blocks and closure.
+- First IT run: 3 failures fixed before commit (schema test forbade the new `DATE` block columns — allowed explicitly; listing IT expected `canSubmit` before availability existed; a test read an omitted null field).
+- Frontend not touched; not re-run. Verified on Linux only.
+
+**Known limitations**
+- No slot listing, booking creation or payment yet; the interval check is advisory and the booking module must repeat it under the charger lock.
+- The calendar does not subtract bookings, notice or the advance window.
+- DST handling is exact for checks; in the calendar a window ending inside a repeated (fall-back) hour uses the first occurrence. No DST in India, so the default zone is unaffected.
+- Changing the time zone re-derives whole-day blocks but does not re-check them against existing bookings.
+- No frontend pages and no notifications to drivers when hosts block or close.
+
 ### Prompt 11 – Charger listing management (2026-12-06)
 
 **Scope:** host charger listing management: create, update, save as draft, submit for approval, view own listings and details, pause, resume an approved listing, archive; fields name, description, property type, address, city, state, PIN code, country, latitude, longitude, charger type, connector type, power kW, manufacturer, model, number of connectors, parking details, amenities, pricing configuration, photos; statuses DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PUBLISHED, PAUSED, SUSPENDED, ARCHIVED; only the owner or an admin may modify a listing; unapproved chargers never discoverable; image metadata and upload storage abstraction; tests. Built on branch `claude/project-thread-55jjst` (Prompt 10), extending the V3 charger tables and reusing the storage abstraction, connector reference list and host status.
@@ -470,14 +521,14 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
 - Frontend pages for auth, profile, vehicles, host onboarding and charger listings are not built yet.
-- Charger availability, public discovery/search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
+- Public discovery/search, slot listing and booking, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The frontend authentication prompt below (written after Prompt 10) is still pending. Because submission will need weekly availability (FR-CHG-06) and listings are now in place, the recommended next backend prompt is charger availability; run the frontend auth prompt before or after it.
+The frontend authentication prompt below (written after Prompt 10) is still pending. With listings and availability in place, the recommended next backend prompt is charger discovery; run the frontend auth prompt before or after it.
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-AVL, BR-CHG-04) and docs/database-design.md (`availability_rules`, `charger_blocked_periods`). Implement host availability management for charger listings (backend): weekly availability windows per charger in the charger's local time zone (30-minute steps, `24:00` end, no overlapping windows per day, replace-all PUT `/api/v1/host/chargers/{id}/availability-windows`), blocked periods (create/list/delete, UTC instants, not in the past), require ≥ 1 window to submit a listing (add `availability` to `missingFields`), and a read-only availability view for admins. Only the listing owner or an admin may change availability; editing is allowed in the same statuses as listing edits and is non-material. Add unit tests and a MySQL integration test, update docs and PROJECT_STATUS.md, and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-requirements.md (FR-SRCH, FR-DET), docs/business-rules.md (BR-CHG-07, BR-PRIV) and docs/architecture.md (§11 maps, §7.5 availability filter). Implement public charger discovery (backend): `GET /api/v1/public/chargers` search by latitude/longitude and radius (settings `search.default_radius_km`, `search.max_radius_km`), optional connector type, charger type, minimum power, amenities, maximum hourly price and an optional time interval (reuse `ChargerAvailability`/`AvailabilityService` checks without locks), sorted by distance with paging; `GET /api/v1/public/chargers/{id}` detail with public fields only (obfuscated coordinates, locality/city, no exact address or access instructions), photos via a public photo endpoint, price, amenities, time zone and weekly windows; and `GET /api/v1/public/chargers/{id}/availability/slots?date=` listing bookable 30-minute start times for a local date (windows, blocks, closure, notice, advance window, existing bookings). Only discoverable listings (PUBLISHED, VERIFIED host, ACTIVE account). Add unit tests and a MySQL integration test, update docs and PROJECT_STATUS.md, and commit.
 
 Pending frontend prompt:
 

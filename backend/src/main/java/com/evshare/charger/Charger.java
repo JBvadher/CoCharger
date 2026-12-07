@@ -111,6 +111,31 @@ class Charger {
     @Column(name = "archived_at")
     private Instant archivedAt;
 
+    /** IANA zone in which the weekly windows and whole-day blocks are interpreted (FR-AVL-03). */
+    @Column(name = "time_zone", nullable = false, length = 64)
+    private String timeZone = "Asia/Kolkata";
+
+    @Column(name = "min_booking_minutes")
+    private Integer minBookingMinutes;
+
+    @Column(name = "max_booking_minutes")
+    private Integer maxBookingMinutes;
+
+    @Column(name = "advance_booking_days")
+    private Integer advanceBookingDays;
+
+    @Column(name = "min_notice_minutes")
+    private Integer minNoticeMinutes;
+
+    @Column(name = "closed_from")
+    private Instant closedFrom;
+
+    @Column(name = "closed_until")
+    private Instant closedUntil;
+
+    @Column(name = "closure_reason", length = 255)
+    private String closureReason;
+
     @ElementCollection
     @CollectionTable(name = "charger_connectors", joinColumns = @JoinColumn(name = "charger_id"))
     @Column(name = "connector_type", length = 32)
@@ -225,6 +250,63 @@ class Charger {
         this.status = ChargerStatus.ARCHIVED;
         this.published = false;
         this.archivedAt = now;
+    }
+
+    // ------------------------------------------------------------ availability
+
+    void setTimeZone(String timeZone) {
+        this.timeZone = timeZone;
+    }
+
+    /** Per-listing booking rules; {@code null} keeps the platform default. */
+    void setBookingRules(Integer minBookingMinutes, Integer maxBookingMinutes, Integer advanceBookingDays,
+                         Integer minNoticeMinutes) {
+        this.minBookingMinutes = minBookingMinutes;
+        this.maxBookingMinutes = maxBookingMinutes;
+        this.advanceBookingDays = advanceBookingDays;
+        this.minNoticeMinutes = minNoticeMinutes;
+    }
+
+    void close(Instant from, Instant until, String reason) {
+        this.closedFrom = from;
+        this.closedUntil = until;
+        this.closureReason = reason;
+    }
+
+    void reopen() {
+        close(null, null, null);
+    }
+
+    String getTimeZone() {
+        return timeZone;
+    }
+
+    Integer getMinBookingMinutes() {
+        return minBookingMinutes;
+    }
+
+    Integer getMaxBookingMinutes() {
+        return maxBookingMinutes;
+    }
+
+    Integer getAdvanceBookingDays() {
+        return advanceBookingDays;
+    }
+
+    Integer getMinNoticeMinutes() {
+        return minNoticeMinutes;
+    }
+
+    Instant getClosedFrom() {
+        return closedFrom;
+    }
+
+    Instant getClosedUntil() {
+        return closedUntil;
+    }
+
+    String getClosureReason() {
+        return closureReason;
     }
 
     // ------------------------------------------------------------ read

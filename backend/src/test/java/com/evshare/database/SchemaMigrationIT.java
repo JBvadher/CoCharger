@@ -64,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(16);
+        assertThat(history).hasSize(17);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -99,6 +99,8 @@ class SchemaMigrationIT {
         Integer wrongTimeTypes = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
                  WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'
+                   -- V17: whole-day blocks keep their local calendar dates as DATE (not instants)
+                   AND NOT (table_name = 'charger_blocked_periods' AND column_name IN ('start_date', 'end_date'))
                    AND (data_type IN ('timestamp', 'date', 'time')
                         OR (data_type = 'datetime' AND datetime_precision <> 6))""", Integer.class);
         assertThat(wrongTimeTypes).isZero();
@@ -322,6 +324,34 @@ class SchemaMigrationIT {
                 + chargerId + ", 2, 485, 600)");
         assertRejected("INSERT INTO availability_rules (charger_id, day_of_week, start_minute, end_minute) VALUES ("
                 + chargerId + ", 8, 0, 600)");
+    }
+
+    @Test
+    void availabilitySettingsBlocksAndClosureConstraints() {
+        // V17: booking rules on the 30-minute grid and min <= max; closure and block shapes.
+        jdbc.update("UPDATE chargers SET min_booking_minutes = 60, max_booking_minutes = 240, advance_booking_days = 14,"
+                + " min_notice_minutes = 60 WHERE id = ?", chargerId);
+        assertRejected("UPDATE chargers SET min_booking_minutes = 45 WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET max_booking_minutes = 30 WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET advance_booking_days = 0 WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET min_notice_minutes = 20 WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET closure_reason = 'x' WHERE id = " + chargerId);
+        assertRejected("UPDATE chargers SET closed_from = NOW(6), closed_until = NOW(6) - INTERVAL 1 HOUR WHERE id = "
+                + chargerId);
+        jdbc.update("UPDATE chargers SET closed_from = NOW(6), closed_until = NULL, closure_reason = 'Repairs'"
+                + " WHERE id = ?", chargerId);
+        jdbc.update("UPDATE chargers SET closed_from = NULL, closed_until = NULL, closure_reason = NULL WHERE id = ?",
+                chargerId);
+        String block = "INSERT INTO charger_blocked_periods (charger_id, block_type, start_at, end_at, start_date, end_date,"
+                + " created_by_user_id) VALUES (" + chargerId + ", ";
+        jdbc.update(block + "'HOLIDAY', '2026-12-24 18:30:00', '2026-12-25 18:30:00', '2026-12-25', '2026-12-25', "
+                + hostUserId + ")");
+        jdbc.update(block + "'BLOCKED', '2026-12-24 04:30:00', '2026-12-24 06:30:00', NULL, NULL, " + hostUserId + ")");
+        assertRejected(block + "'VACATION', '2026-12-24 04:30:00', '2026-12-24 06:30:00', NULL, NULL, " + hostUserId + ")");
+        assertRejected(block + "'HOLIDAY', '2026-12-24 18:30:00', '2026-12-25 18:30:00', '2026-12-25', NULL, "
+                + hostUserId + ")");
+        assertRejected(block + "'HOLIDAY', '2026-12-24 18:30:00', '2026-12-25 18:30:00', '2026-12-26', '2026-12-25', "
+                + hostUserId + ")");
     }
 
     @Test
