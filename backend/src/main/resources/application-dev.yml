@@ -17,6 +17,9 @@ logging:
     com.evshare: ${LOG_LEVEL_APP:DEBUG}
 
 app:
+  payment:
+    # Simulated payments that confirm without money; never allowed in prod.
+    provider: ${PAYMENT_PROVIDER:fake}
   encryption:
     # Development only: random key per run when DATA_ENCRYPTION_KEY is empty. Set the
     # variable in .env to keep encrypted data readable across restarts.

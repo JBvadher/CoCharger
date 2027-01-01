@@ -28,6 +28,8 @@ spring:
       # Below MySQL's default wait_timeout (8 h) so the server never closes a pooled connection first.
       max-lifetime: 1800000
       transaction-isolation: TRANSACTION_READ_COMMITTED
+      # A request waiting for a row lock gives up after 10 s (503 TRY_AGAIN) instead of MySQL's 50 s.
+      connection-init-sql: SET SESSION innodb_lock_wait_timeout = 10
 
   # ---------- JPA / Hibernate ----------
   jpa:
@@ -167,6 +169,9 @@ app:
   host:
     agreement-version: ${HOST_AGREEMENT_VERSION:2026-12-01}
     max-document-bytes: 5242880
+  # Payments: none (bookings are refused with 503) or fake (dev/test only, refused in prod).
+  payment:
+    provider: ${PAYMENT_PROVIDER:none}
   # Charger listing photos (re-encoded JPEG without metadata, stored under STORAGE_DIR).
   charger:
     max-photo-bytes: 5242880

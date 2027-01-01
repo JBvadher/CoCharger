@@ -31,7 +31,7 @@ interface ChargerRepository extends JpaRepository<Charger, Long> {
     @Query(value = """
             SELECT COUNT(*) FROM bookings
              WHERE charger_id = :chargerId
-               AND status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS')
+               AND status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS', 'DISPUTED')
                AND end_at > :now""", nativeQuery = true)
     long countActiveBookings(@Param("chargerId") long chargerId, @Param("now") Instant now);
 

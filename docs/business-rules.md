@@ -65,7 +65,7 @@ Values marked **(setting)** are platform settings an Admin can change (FR-ADM-08
 
 | ID | Rule |
 |---|---|
-| BR-BOOK-01 | Booking statuses: `PENDING_PAYMENT`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `NO_SHOW`, `EXPIRED`, `CANCELLED_BY_DRIVER`, `CANCELLED_BY_HOST`, `CANCELLED_BY_ADMIN`. Final states: `COMPLETED`, `NO_SHOW`, `EXPIRED`, all `CANCELLED_*`. |
+| BR-BOOK-01 | Booking statuses: `PENDING_PAYMENT`, `CONFIRMED`, `CANCELLED`, `IN_PROGRESS`, `COMPLETED`, `EXPIRED`, `REFUND_PENDING`, `REFUNDED`, `DISPUTED`. Who cancelled is stored separately (`cancelledBy`: DRIVER, HOST, ADMIN). A **no-show** is a `COMPLETED` booking without a check-in. |
 | BR-BOOK-02 | Duration: minimum 30 minutes, maximum 12 hours (settings), in 30-minute steps. |
 | BR-BOOK-03 | A Host cannot book their own charger. |
 | BR-BOOK-04 | The selected vehicle must belong to the Driver and share at least one connector type with the charger. Exception: if the charger has a tethered cable the connector must match the cable; DOMESTIC_SOCKET requires the vehicle to list DOMESTIC_SOCKET (portable cable). |
@@ -74,9 +74,11 @@ Values marked **(setting)** are platform settings an Admin can change (FR-ADM-08
 | BR-BOOK-07 | A Driver may have at most 3 `PENDING_PAYMENT` bookings and at most 2 overlapping `CONFIRMED` bookings (different chargers) at a time. |
 | BR-BOOK-08 | Price, commission rate and cancellation policy are snapshotted on the booking at creation. |
 | BR-BOOK-09 | Booking reference format `EVS-` + 6 characters from an unambiguous alphabet (no 0/O/1/I), random, unique. |
-| BR-BOOK-10 | Allowed transitions only: `PENDING_PAYMENT` → `CONFIRMED` / `EXPIRED` / `CANCELLED_BY_DRIVER` / `CANCELLED_BY_ADMIN`; `CONFIRMED` → `IN_PROGRESS` / `NO_SHOW` / `CANCELLED_*`; `IN_PROGRESS` → `COMPLETED` / `CANCELLED_BY_ADMIN`. Any other transition is rejected with `INVALID_BOOKING_STATE`. |
+| BR-BOOK-10 | Allowed transitions only: `PENDING_PAYMENT` → `CONFIRMED` / `EXPIRED` / `CANCELLED`; `CONFIRMED` → `IN_PROGRESS` / `COMPLETED` (no-show) / `CANCELLED`; `IN_PROGRESS` → `COMPLETED` / `DISPUTED`; `COMPLETED` → `DISPUTED`; `DISPUTED` → `COMPLETED` / `REFUND_PENDING`; `CANCELLED` → `REFUND_PENDING`; `EXPIRED` → `CONFIRMED` / `REFUND_PENDING` (late payment, BR-PAY-07); `REFUND_PENDING` → `REFUNDED`. Any other transition is rejected with `INVALID_BOOKING_STATE`. Every change is recorded in the status history. |
 
-Booking validation error codes (API contract): `CHARGER_NOT_AVAILABLE` (not discoverable), `OWN_CHARGER`, `VEHICLE_NOT_FOUND`, `VEHICLE_INCOMPATIBLE`, `OUTSIDE_AVAILABILITY`, `SLOT_BLOCKED`, `SLOT_UNAVAILABLE`, `LEAD_TIME_TOO_SHORT`, `BEYOND_BOOKING_HORIZON`, `INVALID_DURATION`, `INVALID_TIME_STEP`, `TOO_MANY_PENDING`, `EMAIL_NOT_VERIFIED`, `PHONE_REQUIRED`.
+Booking validation error codes (API contract): `CHARGER_NOT_AVAILABLE` (not discoverable), `OWN_CHARGER`, `VEHICLE_NOT_FOUND`, `VEHICLE_INCOMPATIBLE`, `OUTSIDE_AVAILABILITY`, `SLOT_BLOCKED`, `SLOT_UNAVAILABLE`, `LEAD_TIME_TOO_SHORT`, `BEYOND_BOOKING_HORIZON`, `INVALID_DURATION`, `INVALID_TIME_STEP`, `TEMPORARILY_CLOSED`, `TOO_MANY_PENDING`, `TOO_MANY_OVERLAPPING`, `EMAIL_NOT_VERIFIED`, `PHONE_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`. Later steps: `INVALID_BOOKING_STATE`, `BOOKING_HOLD_EXPIRED`, `CANCELLATION_NOT_ALLOWED`, `PAYMENT_VERIFICATION_FAILED`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENTS_UNAVAILABLE`, `PROVIDER_ERROR`.
+
+Intervals are `[start, end)`: a booking ending at 11:00 and one starting at 11:00 do not overlap.
 
 ## 6. Pricing and payment (BR-PAY)
 
@@ -101,7 +103,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 | BR-CANC-02 | Driver cancels `PENDING_PAYMENT` → no charge; if a payment succeeds later, BR-PAY-07 refunds it in full. |
 | BR-CANC-03 | Host cancels → Driver always gets 100% refund. Host earns nothing. Host cancellations in the last 90 days are counted; at 3 the Host gets a warning email; at 5 Admin is alerted to review the Host. |
 | BR-CANC-04 | Admin cancels → Admin chooses refund amount from 0 to the remaining refundable amount (default 100%), reason mandatory. |
-| BR-CANC-05 | `NO_SHOW` → no refund unless an Admin resolves an issue with a refund. |
+| BR-CANC-05 | No-show → no refund unless an Admin resolves an issue with a refund. |
 | BR-CANC-06 | Charger suspended/deleted, or Host suspended, with future confirmed bookings → if those bookings are cancelled, Drivers get 100% refund. |
 | BR-REF-01 | Refund amount = round(paidAmount × refundPercent / 100, 2 dp, HALF_UP). |
 | BR-REF-02 | Sum of successful + pending refunds for a booking ≤ amount paid. |
@@ -114,7 +116,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 |---|---|
 | BR-SESS-01 | Check-in allowed from 15 min before start until booking end (settings). |
 | BR-SESS-02 | `IN_PROGRESS` sessions not completed are auto-completed 60 min after booking end. |
-| BR-SESS-03 | `CONFIRMED` bookings with no check-in at booking end → `NO_SHOW`. |
+| BR-SESS-03 | `CONFIRMED` bookings with no check-in at booking end → `COMPLETED` without a check-in (no-show). |
 | BR-SESS-04 | Completing early or arriving late does not change the price. Staying beyond the booked end is a house-rule matter; overstays can be reported as an issue. |
 | BR-SESS-05 | Energy readings (battery %, kWh) are informational only and never used for pricing in the MVP (kept separate for FE-03). |
 
@@ -122,7 +124,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 
 | ID | Rule |
 |---|---|
-| BR-REV-01 | Only the Driver of a `COMPLETED` booking can review, once per booking, within 14 days of completion. `NO_SHOW` and cancelled bookings cannot be reviewed. |
+| BR-REV-01 | Only the Driver of a `COMPLETED` booking can review, once per booking, within 14 days of completion. No-shows (no check-in) and cancelled bookings cannot be reviewed. |
 | BR-REV-02 | Rating integer 1–5; comment ≤ 1000 chars, plain text (HTML stripped/escaped). |
 | BR-REV-03 | Editable for 48 h after posting. Not deletable by the author after that; Admin can hide. |
 | BR-REV-04 | Charger rating = average of visible reviews, 1 decimal place; shown as "New" until 3 visible reviews exist. |
@@ -134,7 +136,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 |---|---|
 | BR-EARN-01 | gross = amount paid; commission = round(gross × commissionRate / 100, 2, HALF_UP); net = gross − commission. Commission rate default 12.00% (setting, snapshotted). |
 | BR-EARN-02 | Earnings entries are created only from verified `PAYMENT` transactions and adjusted only from verified `REFUND` transactions. Never from client data or unverified redirects. |
-| BR-EARN-03 | Entry is `PENDING` until the booking is `COMPLETED` or `NO_SHOW`; becomes `AVAILABLE` 7 days later (setting: hold period) if no open issue exists. |
+| BR-EARN-03 | Entry is `PENDING` until the booking is `COMPLETED` (including no-shows); becomes `AVAILABLE` 7 days later (setting: hold period) if no open issue exists. |
 | BR-EARN-04 | An open issue freezes the entry; on resolution with a refund the entry is recalculated per BR-REF-04 (`ADJUSTED`), or `REVERSED` if fully refunded. |
 | BR-EARN-05 | Payout is recorded by Admin for `AVAILABLE` entries only, with external reference and date; entries become `PAID_OUT` and are immutable. Refunds after payout create a negative adjustment entry deducted from the next payout. |
 | BR-EARN-06 | Host totals shown in the dashboard are computed from entries; they are never edited directly. |
@@ -172,7 +174,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 | E17 | Refund fails at the provider. | Refund stays `FAILED`; booking remains cancelled; Admin can retry with the same idempotency key. |
 | E18 | Admin requests a refund greater than remaining refundable amount. | Rejected (BR-REF-02). |
 | E19 | Charger not working on arrival. | Driver checks in and reports an issue; Admin resolves (typically full refund); earnings frozen meanwhile. |
-| E20 | Driver never checks in. | `NO_SHOW` at booking end; no refund; Host earns. Driver may report an issue within 48 h if the reason was the Host's fault. |
+| E20 | Driver never checks in. | `COMPLETED` without check-in (no-show) at booking end; no refund; Host earns. Driver may report an issue within 48 h if the reason was the Host's fault. |
 | E21 | Driver checks in but forgets to complete. | Auto-complete at end + 60 min. |
 | E22 | Driver overstays and blocks the next booking. | Next Driver reports issue; Admin may refund next Driver; repeated overstays → Admin warns/suspends the Driver. |
 | E23 | Review posted after 14 days or for a cancelled booking. | Rejected `REVIEW_NOT_ALLOWED`. |

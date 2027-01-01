@@ -64,10 +64,10 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(17);
+        assertThat(history).hasSize(18);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -379,8 +379,19 @@ class SchemaMigrationIT {
     @Test
     void cancelledBookingNeedsCancellationTimestamp() {
         long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
-        assertRejected("UPDATE bookings SET status = 'CANCELLED_BY_DRIVER' WHERE id = " + bookingId);
-        jdbc.update("UPDATE bookings SET status = 'CANCELLED_BY_DRIVER', cancelled_at = NOW(6) WHERE id = ?", bookingId);
+        // V18: one CANCELLED status; who cancelled is a column.
+        assertRejected("UPDATE bookings SET status = 'CANCELLED' WHERE id = " + bookingId);
+        assertRejected("UPDATE bookings SET status = 'CANCELLED', cancelled_at = NOW(6) WHERE id = " + bookingId);
+        assertRejected("UPDATE bookings SET cancelled_at = NOW(6), cancelled_by_role = 'DRIVER' WHERE id = " + bookingId);
+        assertRejected("UPDATE bookings SET status = 'CANCELLED_BY_DRIVER', cancelled_at = NOW(6),"
+                + " cancelled_by_role = 'DRIVER' WHERE id = " + bookingId);
+        assertRejected("UPDATE bookings SET status = 'CANCELLED', cancelled_at = NOW(6), cancelled_by_role = 'SYSTEM'"
+                + " WHERE id = " + bookingId);
+        jdbc.update("UPDATE bookings SET status = 'CANCELLED', cancelled_at = NOW(6), cancelled_by_role = 'DRIVER'"
+                + " WHERE id = ?", bookingId);
+        for (String status : List.of("REFUND_PENDING", "REFUNDED", "DISPUTED")) {
+            jdbc.update("UPDATE bookings SET status = ? WHERE id = ?", status, bookingId);
+        }
     }
 
     @Test

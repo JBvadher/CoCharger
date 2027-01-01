@@ -60,6 +60,11 @@ class ProdProfileIT {
         assertThat(auth.allowEphemeralJwtSecret()).isFalse();
     }
 
+    @Test
+    void paymentsAreOffUntilAProviderIsConfigured(@Autowired com.evshare.payment.PaymentGateway gateway) {
+        assertThat(gateway.provider()).isEqualTo("NONE");
+    }
+
     private HttpResponse<String> get(String path) throws Exception {
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET().build();

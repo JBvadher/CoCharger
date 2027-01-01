@@ -16,6 +16,8 @@ logging:
     com.evshare: INFO
 
 app:
+  payment:
+    provider: fake
   encryption:
     allow-ephemeral-key: true
   scheduling:

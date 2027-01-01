@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 13)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 14)_
 
 ## Current phase
 
-**Charger discovery (Prompt 13, backend): complete.** Visitors can search published chargers by place, distance, connector, AC/DC, power, price, date and time, rating and amenities, open public details and see bookable start times, all with approximate locations only. Built on Prompts 7–12 (auth, users, vehicles, host onboarding, listings, availability). Still no frontend pages beyond the skeleton, and no booking or payment.
+**Booking engine (Prompt 14, backend): complete.** Drivers can get a price quote, hold and book a slot, confirm it with a verified payment, cancel under the refund policy, and see history and details; hosts can see and cancel bookings of their chargers; unpaid holds expire on their own. Payment is a boundary with a simulated provider for development and tests: **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**. Still no frontend pages beyond the skeleton.
 
 ## Completed prompts
 
@@ -360,6 +360,37 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 14 – Booking engine (2027-01-01)
+
+**Scope:** quote, temporary hold, booking creation, confirmation after verified payment, cancellation, history, details, hold expiry, status history, concurrency protection, payment boundary only.
+
+**Decisions**
+- Nine statuses as requested. `CANCELLED_BY_*` became `CANCELLED` plus who cancelled; `NO_SHOW` became `COMPLETED` without a check-in.
+- The hold is created together with the booking (10 minutes, setting); an elapsed hold stops blocking at once, without waiting for the job.
+- Locks: driver, charger, booking, in that order, in `READ COMMITTED`; one retry on deadlock; lock wait limited to 10 s; provider calls outside transactions.
+- Cancelling writes `CANCELLED`, then `REFUND_PENDING` and `REFUNDED` when money is returned. Host cancellation refunds 100%.
+- A late payment confirms an expired booking if the slot is still free, otherwise it is refunded in full. A wrong amount is flagged and never confirms.
+- Idempotency keys never expire; the same key with other details gives `422`.
+
+**APIs added:** `POST /bookings/quote`, `POST /bookings`, `GET /bookings`, `GET /bookings/{reference}`, `POST /bookings/{reference}/payment`, `POST …/payment/verify`, `GET …/cancellation-preview`, `POST …/cancel`, `GET /host/bookings`, `GET /host/bookings/{reference}`, `POST /host/bookings/{reference}/cancel` (all under `/api/v1`).
+
+**Files created:** `V18__booking_engine.sql`; package `booking/` (services, entities, DTOs, controllers, jobs); package `payment/` (gateway boundary, fake and disabled gateways, ledger); `charger/ChargerReservations`; tests `BookingRulesTest`, `PaymentGatewayTest`, `BookingIT`, `BookingConcurrencyIT`, `BookingItSupport`, `AvailabilityTestAccess`.
+
+**Files modified:** `charger/` `AvailabilityService`, `ChargerPricing`, `ChargerRepository`; `vehicle/` `VehicleRepository`, `VehicleService`; `user/` `UserRepository`, `UserAccountService`, `ProfileService`; `common/error/ErrorCode`; `application.yml`, `application-dev.yml`, `application-test.yml`; tests `EvShareApplicationIT`, `SchemaMigrationIT`, `ProdProfileIT`; `.env.example`, `README.md`, `database/README.md`, `project_details.md`, `PROJECT_STATUS.md` and the six files in `docs/`.
+
+**Dependencies:** none. **Database changes:** V18 (status list, `bookings.cancelled_by_role`, checks; existing rows mapped). No new tables.
+
+**Tests executed (actual results)**
+- `./mvnw verify -DforkCount=3` (Linux, Docker, MySQL 8.4): BUILD SUCCESS, unit/slice **390/390**, integration **210/210** (new: BookingIT 36, BookingConcurrencyIT 31).
+- Proof that the concurrency tests detect a missing lock (temporary copies, not committed): without the charger lock 18 of 31 fail; without the driver lock the same-key test and the pending-limit test fail.
+- V18 data mapping: one booking per old status inserted on a V17 schema, then migrated; all mapped as intended (manual check).
+- Frontend not touched; not re-run. Not load tested.
+
+**Known limitations**
+- No real provider, webhooks or reconciliation. Refunds that fail or stay in processing at the provider are not followed up yet.
+- `IN_PROGRESS`, `COMPLETED` and `DISPUTED` exist in the rules but nothing sets them yet (check-in, completion, no-show job, disputes); no admin cancellation.
+- No host earnings rows, no notifications, no rate limit on quotes. Suspending a user or charger does not cancel existing bookings.
+
 ### Prompt 13 – Charger discovery APIs (2027-01-01)
 
 **Scope:** public search by city, area, PIN code, coordinates, radius, distance, connector, AC/DC, capacity, price, date, time, rating and amenities; paging and sorting; approximate locations; only approved and published chargers; search and authorization tests.
@@ -550,14 +581,14 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
 - Frontend pages for auth, profile, vehicles, host onboarding and charger listings are not built yet.
-- Booking, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
+- Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The recommended next backend prompt is booking. The frontend authentication prompt below is still pending and can run before or after it.
+The recommended next backend prompt is the payment integration. The frontend authentication prompt below is still pending and can run before or after it.
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-requirements.md (FR-BOOK), docs/business-rules.md (BR-BOOK, BR-PAY-01/02) and docs/architecture.md (§7). Implement booking creation (backend, no payment yet): `POST /api/v1/bookings/quote` and `POST /api/v1/bookings` with a required `Idempotency-Key`, server-calculated price, vehicle and connector compatibility, no booking of one's own charger, `AvailabilityService` rules re-checked under the charger row lock, a 10-minute payment hold with an expiry job, `GET /api/v1/bookings` and `GET /api/v1/bookings/{reference}` for the driver. Add concurrency tests against MySQL, update the docs and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
 
 Pending frontend prompt:
 

@@ -29,7 +29,7 @@ interface VehicleRepository extends JpaRepository<Vehicle, Long> {
     @Query(value = """
             SELECT COUNT(*) FROM bookings
              WHERE vehicle_id = :vehicleId
-               AND status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS')
+               AND status IN ('PENDING_PAYMENT', 'CONFIRMED', 'IN_PROGRESS', 'DISPUTED')
                AND end_at > :now""", nativeQuery = true)
     long countActiveBookings(@Param("vehicleId") long vehicleId, @Param("now") Instant now);
 }

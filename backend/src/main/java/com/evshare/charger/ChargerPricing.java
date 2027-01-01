@@ -73,6 +73,10 @@ class ChargerPricing {
         this.effectiveTo = at;
     }
 
+    Long getId() {
+        return id;
+    }
+
     Instant getEffectiveFrom() {
         return effectiveFrom;
     }

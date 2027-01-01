@@ -129,6 +129,18 @@ public class VehicleService {
                 .map(v -> ConnectorCompatibility.chargerConnectorsFor(v.getConnectorTypes()));
     }
 
+    /** For booking: the user's live vehicle, or empty like {@link #findCompatibleConnectorTypes}. */
+    @Transactional(readOnly = true)
+    public Optional<BookingVehicle> findForBooking(long userId, long vehicleId) {
+        return vehicles.findByIdAndUserIdAndDeletedAtIsNull(vehicleId, userId).map(v -> new BookingVehicle(v.getId(),
+                v.getMake() + " " + v.getModel() + (v.getNickname() == null ? "" : " (" + v.getNickname() + ")"),
+                v.getRegistrationNumber(), ConnectorCompatibility.chargerConnectorsFor(v.getConnectorTypes())));
+    }
+
+    /** @param label make, model and nickname */
+    public record BookingVehicle(long id, String label, String registrationNumber, Set<String> chargerConnectors) {
+    }
+
     VehicleValues normalize(long userId, VehicleRequest request) {
         Set<String> connectors = connectorTypes.requireActive(request.connectorTypes(), "connectorTypes");
         Collection<ConnectorCurrent> currents = connectorTypes

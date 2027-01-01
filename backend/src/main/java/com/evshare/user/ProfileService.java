@@ -75,6 +75,12 @@ public class ProfileService {
         return profiles.findById(userId).map(UserProfile::getPhoneE164);
     }
 
+    /** First word of the user's full name, the only name the other party of a booking sees. */
+    @Transactional(readOnly = true)
+    public Optional<String> firstNameOf(long userId) {
+        return profiles.findById(userId).map(p -> p.getFullName().trim().split("\\s+")[0]);
+    }
+
     /**
      * Strips common separators, reads a leading {@code 00} as {@code +} and checks E.164.
      * Numbers without a country code are rejected rather than guessed.

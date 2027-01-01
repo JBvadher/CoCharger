@@ -326,6 +326,13 @@ class AvailabilityService {
         return date;
     }
 
+    // ------------------------------------------------------------ bookings
+
+    /** Every schedule rule the interval breaks; the booking module calls this under the charger lock. */
+    List<ChargerAvailability.Problem> problems(Charger charger, Instant start, Instant end) {
+        return availability(charger, start, end, true).check(start, end, clock.instant());
+    }
+
     // ------------------------------------------------------------ shared with listing submission
 
     boolean hasWeeklyWindows(long chargerId) {
@@ -489,7 +496,7 @@ class AvailabilityService {
     }
 
     /**
-     * Bookings that hold the charger during {@code [from, to)}: CONFIRMED, IN_PROGRESS, or
+     * Bookings that hold the charger during {@code [from, to)}: CONFIRMED, IN_PROGRESS, DISPUTED, or
      * PENDING_PAYMENT with an unexpired hold (architecture §7.3).
      */
     private List<ChargerAvailability.Interval> occupied(long chargerId, Instant from, Instant to) {
@@ -501,7 +508,7 @@ class AvailabilityService {
         jdbc.query("""
                 SELECT b.charger_id, b.start_at, b.end_at FROM bookings b
                  WHERE b.charger_id IN (:ids) AND b.start_at < :to AND b.end_at > :from
-                   AND (b.status IN ('CONFIRMED', 'IN_PROGRESS')
+                   AND (b.status IN ('CONFIRMED', 'IN_PROGRESS', 'DISPUTED')
                         OR (b.status = 'PENDING_PAYMENT' AND EXISTS (SELECT 1 FROM booking_holds h
                              WHERE h.booking_id = b.id AND h.released_at IS NULL AND h.expires_at > :now)))
                  ORDER BY b.start_at""",

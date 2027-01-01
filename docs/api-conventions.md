@@ -80,6 +80,7 @@ Illustrative only – the full list is produced per module during implementation
 | `GET /public/geo/search?q=` | Place search (backend-proxied geocoding) | FR-SRCH-01 |
 | `POST /bookings/quote`, `POST /bookings`, `GET /bookings`, `GET /bookings/{ref}` | Booking | FR-BOOK |
 | `POST /bookings/{ref}/payment`, `POST /bookings/{ref}/payment/verify` | Payment | FR-PAY |
+| `GET /host/bookings`, `GET /host/bookings/{ref}`, `POST /host/bookings/{ref}/cancel` | Host bookings | FR-CANC-03 |
 | `GET /bookings/{ref}/cancellation-preview`, `POST /bookings/{ref}/cancel` | Cancellation | FR-CANC |
 | `GET/PATCH /host/profile`, payout details | Host onboarding (payouts) | FR-HOST-02/04 |
 | `GET/POST /host/chargers`, `GET/PUT /host/chargers/{id}`, `POST /host/chargers/{id}/submit` / `pause` / `resume` / `archive`, `POST /host/chargers/{id}/photos`, `GET/DELETE /host/chargers/{id}/photos/{photoId}`, `POST …/photos/{photoId}/cover` | Listings (implemented, Prompt 11) | FR-CHG |
@@ -223,7 +224,7 @@ Responses that contain booking or slot times also contain the charger's `timeZon
 
 | Header | Applies to | Behaviour |
 |---|---|---|
-| `Idempotency-Key` (UUID v4, client-generated per user action) | **Required** on `POST /bookings`, `POST /bookings/{ref}/payment`; optional on other non-idempotent `POST`s | Same key + same user within 24 h returns the original result (status and body) without repeating side effects. Same key with a different body → `422 IDEMPOTENCY_KEY_REUSED`. |
+| `Idempotency-Key` (client-generated per user action, a UUID is recommended; 8–40 characters `[A-Za-z0-9_-]`) | **Required** on `POST /bookings`, `POST /bookings/{ref}/payment`; optional on other non-idempotent `POST`s | Same key + same user never repeats side effects: `POST /bookings` answers `200` with the existing booking (first call `201`), in its current state. Keys do not expire. Same key with a different body → `422 IDEMPOTENCY_KEY_REUSED`. |
 | `If-Match` / `ETag` | Not used in MVP | Concurrent edits are detected with the entity `version` and returned as `409 CONCURRENT_MODIFICATION`; responses of editable resources include `version`, and `PATCH` requests on listings, settings and host profile send it back. |
 
 ## 10. Request tracing and logging

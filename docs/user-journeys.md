@@ -163,7 +163,7 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 
 1. Driver opens booking → **Cancel booking**.
 2. System shows refund preview from backend: e.g. "Cancelling now (30 h before start): refund ₹160.00 (100%)". [FR-CANC-05, BR-CANC-01]
-3. Driver confirms with optional reason → booking `CANCELLED_BY_DRIVER`; refund initiated; slot freed; emails to Driver and Host. [FR-CANC-01, FR-REF-01]
+3. Driver confirms with optional reason → booking `CANCELLED` (then `REFUND_PENDING` / `REFUNDED`); refund initiated; slot freed; emails to Driver and Host. [FR-CANC-01, FR-REF-01]
 4. Refund status shown as Pending → Refunded when provider confirms. [BR-REF-03]
 
 **Alternative / error flows**
@@ -175,7 +175,7 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 
 1. Host opens booking → **Cancel booking**, must enter a reason.
 2. Warning: "The driver will get a full refund. Cancellations affect your standing." [BR-CANC-03]
-3. Confirm → `CANCELLED_BY_HOST`; 100% refund; Host earnings entry `REVERSED`; Driver notified with suggestion to search nearby chargers.
+3. Confirm → `CANCELLED` (by host); 100% refund; Host earnings entry `REVERSED`; Driver notified with suggestion to search nearby chargers.
 
 ## J12 – Charging session check-in and completion (Driver & Host, no smart hardware)
 
@@ -187,7 +187,7 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 
 **Alternative / error flows**
 - A1 Nobody ends session → auto-complete at end + 60 min. [FR-SESS-04, E21]
-- A2 No check-in by booking end → `NO_SHOW`; Driver notified; no refund. [FR-SESS-05, BR-CANC-05, E20]
+- A2 No check-in by booking end → `COMPLETED` without check-in (no-show); Driver notified; no refund. [FR-SESS-05, BR-CANC-05, E20]
 - A3 Charger not working / access blocked → Driver reports issue (J14). [E19]
 
 ## J13 – Reviews
@@ -260,21 +260,18 @@ Each journey lists the actor, preconditions, main flow, alternative/error flows,
 ## Booking lifecycle (state diagram)
 
 ```
-                 ┌──────────── cancel (driver/admin) ───────────┐
-                 │                                               ▼
-[create] → PENDING_PAYMENT ── hold expires ──► EXPIRED      CANCELLED_BY_*
-                 │                                               ▲
-          verified payment                                       │ cancel before start
-                 ▼                                               │ (driver / host / admin)
-             CONFIRMED ──────────────────────────────────────────┘
-                 │  \
-        check-in │   \ no check-in by end
-                 ▼    ▼
-           IN_PROGRESS  NO_SHOW
-                 │
-   end / auto-complete (end + 60 min)
+[create] → PENDING_PAYMENT ── hold expires ──► EXPIRED ── late payment, slot taken ──► REFUND_PENDING
+                 │      │                         └────── late payment, slot free ───► CONFIRMED
+                 │      └─ cancel (driver/admin) ─► CANCELLED
+          verified payment
                  ▼
-             COMPLETED      (IN_PROGRESS → CANCELLED_BY_ADMIN also allowed)
+             CONFIRMED ── cancel before start ────► CANCELLED ── money to return ─► REFUND_PENDING → REFUNDED
+                 │   └─── no check-in by end ─────► COMPLETED (no-show)
+             check-in
+                 ▼
+            IN_PROGRESS ── end / auto-complete ───► COMPLETED
+                 └──── problem reported ──► DISPUTED ◄──── COMPLETED
+                                               └─► COMPLETED or REFUND_PENDING
 ```
 
 ## Charger lifecycle

@@ -227,10 +227,10 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 
 | ID | Requirement | Pri | Acceptance criteria |
 |---|---|---|---|
-| FR-CANC-01 | A Driver can cancel a `CONFIRMED` booking before its start time. | M | Refund per BR-CANC-01; status `CANCELLED_BY_DRIVER`. |
-| FR-CANC-02 | A Driver can cancel a `PENDING_PAYMENT` booking at any time. | M | Status `CANCELLED_BY_DRIVER`; no charge. |
-| FR-CANC-03 | A Host can cancel a `CONFIRMED` booking before its start time with a reason. | M | Full refund (BR-CANC-03); status `CANCELLED_BY_HOST`; Host cancellation counter incremented. |
-| FR-CANC-04 | Admin can cancel any non-final booking with a reason and choose full or partial refund. | M | Status `CANCELLED_BY_ADMIN`; audit log. |
+| FR-CANC-01 | A Driver can cancel a `CONFIRMED` booking before its start time. | M | Refund per BR-CANC-01; status `CANCELLED`, then `REFUND_PENDING` / `REFUNDED` when money is returned. |
+| FR-CANC-02 | A Driver can cancel a `PENDING_PAYMENT` booking at any time. | M | Status `CANCELLED`; no charge. |
+| FR-CANC-03 | A Host can cancel a `CONFIRMED` booking before its start time with a reason. | M | Full refund (BR-CANC-03); status `CANCELLED` (by host), then `REFUND_PENDING` / `REFUNDED`; Host cancellation counter incremented. |
+| FR-CANC-04 | Admin can cancel any non-final booking with a reason and choose full or partial refund. | M | Status `CANCELLED` (by admin); audit log. |
 | FR-CANC-05 | Before confirming a cancellation, the user sees the exact refund amount calculated by the backend. | M | Preview endpoint; amount equals what is refunded. |
 | FR-REF-01 | Refunds are issued through the payment provider to the original payment method. | M | Refund transaction recorded `PENDING` → `SUCCEEDED`/`FAILED` from verified provider response or webhook. |
 | FR-REF-02 | Failed refunds are visible to Admin for retry. | M | Admin "retry refund" action; idempotency key prevents duplicate refunds. |
@@ -244,7 +244,7 @@ Priority: **M** = must for MVP, **S** = should for MVP (can slip to the next rel
 | FR-SESS-02 | A Host can also mark the Driver as arrived (check in on their behalf). | S | Same transition; actor recorded. |
 | FR-SESS-03 | Driver or Host can mark the session complete. | M | Status → `COMPLETED`; completion time recorded. Early completion does not change the price. |
 | FR-SESS-04 | Sessions still `IN_PROGRESS` are auto-completed 60 minutes after the booking end. | M | Scheduled job. |
-| FR-SESS-05 | Bookings still `CONFIRMED` (no check-in) at the booking end time become `NO_SHOW`. | M | No refund (BR-CANC-05); Host earns as if completed. |
+| FR-SESS-05 | Bookings still `CONFIRMED` (no check-in) at the booking end time become `COMPLETED` without a check-in (no-show). | M | No refund (BR-CANC-05); Host earns as if completed. |
 | FR-SESS-06 | Optional: Driver may record start/end battery % and Host may record meter kWh for information only. | S | Informational; never used for pricing in MVP. |
 | FR-SESS-07 | Driver can report an issue (charger not working, access blocked, other) from check-in window start until 48 h after booking end. | M | Creates an issue in `OPEN`; earnings for that booking are frozen until resolved (BR-EARN-04). |
 

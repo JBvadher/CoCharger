@@ -48,6 +48,15 @@ public class UserAccountService {
     }
 
     /**
+     * Locks the {@code users} row until the caller's transaction ends, so actions of one user that
+     * depend on a count (e.g. booking limits) run one at a time.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lock(long userId) {
+        users.lockRow(userId);
+    }
+
+    /**
      * Creates a {@code PENDING_VERIFICATION} account with its profile row and the DRIVER role
      * (FR-AUTH-01, BR-ACC-04). Must run inside the caller's transaction.
      */

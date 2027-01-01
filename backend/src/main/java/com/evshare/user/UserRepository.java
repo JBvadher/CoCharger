@@ -15,6 +15,9 @@ interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByEmail(String email);
 
+    @Query(value = "SELECT id FROM users WHERE id = :id FOR UPDATE", nativeQuery = true)
+    Long lockRow(@Param("id") long id);
+
     /**
      * Admin user search. {@code pattern} is a lower-case LIKE pattern (wildcards escaped with a
      * backslash) matched against the email and the profile name; null filters are ignored.
