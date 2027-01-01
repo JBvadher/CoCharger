@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 17)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 18)_
 
 ## Current phase
 
-**Frontend charger discovery (Prompt 17): complete.** Find chargers searches the real API by place, current location or map area, with filters, sorting, paging, a Leaflet map and a charger preview. Booking has no pages yet. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
+**Host pages (Prompt 18): complete.** A driver can become a host, get verified, create a charger listing, submit it for approval, see why it was rejected, resubmit it and manage it once approved. Booking has no pages yet. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
 
 ## Completed prompts
 
@@ -360,6 +360,37 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 18 – Frontend host experience (2027-01-01)
+
+**Scope:** host onboarding, dashboard, listing form and editing, photos, specifications, amenities, price, availability, submission, approval status, rejection reasons and resubmission, listing table. No payment or payout screens.
+
+**Decisions**
+- The bank account form is part of onboarding, because the backend refuses an application without it. No other payout screen was added.
+- Each step of a listing saves on its own, as a draft until it is submitted. Saving lays the step over the listing as the server has it now, because `PUT` replaces everything.
+- The browser turns photos upright and scales them down before the upload. This solves sideways phone photos and most files over 5 MB.
+- Changes to the address, charger type, connectors or power of an approved listing go back to review (backend rule); the form says so first.
+- Blocked dates and closing stay available while a listing is under review.
+
+**Files created:** `frontend/src/features/host/` (`api.ts`, `labels.ts`, `validation.ts`, `preparePhoto.ts`, `OnboardingPage`, `OnboardingForms`, `HostDashboardPage`, `ListingsPage`, `NewListingPage`, `ListingPage`, `ListingForms`, `ListingOverview`, `ListingActions`, `PhotosStep`, `AvailabilityStep`, `LocationMap`, `HostPhoto`, `ApprovalProgress`, `StepNav`, `StatusBadge`, styles, `HostPages.test.tsx`); `src/components/Choices`; `src/lib/` `mapTiles.ts`, `unsavedChanges.ts`.
+
+**Files modified:** `src/api/` `client.ts`, `http.ts` (file upload and download); `src/app/` `AccountLayout`, `routes.tsx`; `src/components/Form.tsx`; `src/features/account/AddressForm.tsx`; `src/features/public/BecomeHostPage.tsx`; `src/features/search/` `api.ts`, `ChargerMap.tsx`; `src/styles/global.css`; `src/test/` `mockApi.ts`, `setup.ts`; `src/features/auth/AuthPages.test.tsx`; `README.md`, `project_details.md`, `PROJECT_STATUS.md`.
+
+**Dependencies added:** none. **APIs:** none added or changed. **Database changes:** none.
+
+**Tests executed (actual results)**
+- `npm test`: **96/96** passed (8 files; 17 for the host pages). `npm run build` passed (includes the type check): first load 119.8 KB JS gzipped.
+- Chromium against the real backend (dev profile, MySQL 8.4), one new account from registration to an archived listing: become a business host, all verification steps, rejection with reason, new documents, resubmission, verification; listing with all seven steps, map pin, three photos (one rotated, one refused as too small), submission, blocked dates, closure and reopening, rejection with reason, resubmission, approval, going live (found by the public API), price change, pause, resume, change of power sent back to review, archive. Admin decisions and the email confirmation were made through the API because they have no pages.
+- No horizontal overflow at 320, 768 and 1024 px on the listing pages.
+- Backend not changed; its tests were not re-run.
+
+**Known limitations**
+- The Host Agreement has no published text yet; hosts accept it by version.
+- There is no `/verify-email` page, so a new user cannot confirm the email in the app, and only confirmed users can become hosts.
+- Admin decisions appear after a reload; there are no notifications.
+- No geocoding: the pin is set by hand. State and city are free text.
+- Verified hosts cannot change documents or bank details (backend rule).
+- Checked in Chromium on Linux only.
+
 ### Prompt 17 – Frontend charger discovery (2027-01-01)
 
 **Scope:** location and current-location search, map/list, cards, markers, distance, filters, sorting, paging, preview, connected to the discovery APIs. No booking.
@@ -669,7 +700,8 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend: pages for email verification and password reset links; vehicles, host onboarding, charger listings and booking pages are not built yet.
+- Frontend: pages for email verification and password reset links; vehicles, booking and admin pages are not built yet.
+- The Host Agreement text is needed before hosts can sign up in production.
 - Terms of Service and Privacy Policy texts and pages are needed before registration opens.
 - `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
 - Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, place search with geocoding, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.

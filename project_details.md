@@ -112,14 +112,17 @@ CoCharger/
 │   └── src/
 │       ├── main.tsx
 │       ├── app/ (App, routes, guards, PublicLayout, AccountLayout, Header, Footer, Logo, NotFoundPage)
-│       ├── components/ (PageHeader, Field, Form, LoadError, Modal, QuestionList)   # only parts used by several pages
+│       ├── components/ (PageHeader, Choices, Field, Form, LoadError, Modal, QuestionList)   # only parts used by several pages
 │       ├── features/
 │       │   ├── public/ (Home, BecomeHost, HowItWorks, About, Contact, Faq pages; EarningsExample, StepList, DayStrip, exampleDay.ts, faqs.ts)
 │       │   ├── search/ (FindChargersPage, ChargerCard, ChargerPhoto, ChargerMap, ChargerPreview, FiltersDialog,
 │       │   │            api.ts, searchParams.ts, availability.ts, labels.ts)
 │       │   ├── auth/ (LoginPage, RegisterPage, ChangePasswordPage, LogoutButton, validation.ts)
+│       │   ├── host/ (OnboardingPage, OnboardingForms, HostDashboardPage, ListingsPage, NewListingPage, ListingPage,
+│       │   │          ListingForms, PhotosStep, AvailabilityStep, ListingOverview, ListingActions, ApprovalProgress,
+│       │   │          StepNav, StatusBadge, HostPhoto, LocationMap, api.ts, labels.ts, validation.ts, preparePhoto.ts)
 │       │   └── account/ (ProfilePage, AddressesPage, AddressForm, api.ts, validation.ts)
-│       ├── lib/formatMoney.ts
+│       ├── lib/ (formatMoney.ts, mapTiles.ts, unsavedChanges.ts)
 │       ├── api/ (http.ts, session.ts, client.ts, errors.ts, errorMessage.ts, useApiData.ts)
 │       ├── styles/ (tokens.css, global.css)
 │       └── test/ (setup.ts, mockApi.ts)
@@ -145,14 +148,34 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 | `/account/profile` (`/account` redirects here) | Email and roles (read-only), name, city, mobile number | `RequireAuth` | `GET /profile`, `PUT /profile`, `PUT /profile/phone` |
 | `/account/addresses` | List, add, edit, delete home and billing addresses | `RequireAuth` | `/addresses` |
 | `/account/password` | Change password; other devices are logged out | `RequireAuth` | `POST /users/me/password` |
-| `/host/*`, `/admin/*` | No pages yet: "no access" without the role, "page not found" with it | `RequireAuth` + `RequireRole` `HOST` / `ADMIN` | – |
+| `/host/onboarding/:step?` | Become a host, verification steps, status, host profile | `RequireAuth` | `/users/me/host-capability`, `/host/onboarding` |
+| `/host`, `/host/chargers…` | Host pages, see below | `RequireAuth` + `RequireRole` `HOST` | `/host/chargers` |
+| `/admin/*` | No pages yet: "no access" without the role, "page not found" with it | `RequireAuth` + `RequireRole` `ADMIN` | – |
 
 - **Layouts:** `PublicLayout` (site header, footer) and `AccountLayout` (account navigation, log out). `app/guards.tsx` holds the guards. They only decide what is shown; the backend authorises every request.
 - **Session** (`api/session.ts`): access token and user in module memory only, never in `localStorage`, `sessionStorage` or a readable cookie. Page load calls `POST /auth/refresh`; the browser sends the `HttpOnly` cookie. States: `loading`, `unavailable` (server unreachable: retry, not login), `anonymous` (with why it ended), `authenticated`.
 - **CSRF:** follows the backend design (`SameSite=Strict`, path-scoped cookie, `Origin` check; all other calls use the `Authorization` header). There is no CSRF token to send. `APP_BASE_URL` must be the address in the browser, otherwise login answers `403 ORIGIN_NOT_ALLOWED`.
 - **Refresh** (`api/client.ts`): any `401` on a signed-in call refreshes once (parallel calls share it) and repeats the call, but never as a different user. A refused refresh ends the session; connection or server errors do not.
 - **Tabs and reloads:** a refresh token works once and reuse ends the session, so login, refresh and logout take a Web Lock shared by all tabs, and these requests use `keepalive` so a reload still receives the new cookie. Logging out tells the other tabs. Web Locks need HTTPS or localhost; on plain HTTP hosts only each single tab is ordered.
-- **Forms** (`components/Form.tsx`): field checks, one submission at a time, progress, success, and server field errors on the matching input (input names equal API field names).
+- **Forms** (`components/Form.tsx`): field checks, one submission at a time, progress, success, and server field errors on the matching input (input names equal API field names). A corrected entry loses its error. A form with unsaved changes carries `data-dirty`; `lib/unsavedChanges.ts` uses it to ask before a step link or reload loses them.
+
+### Host pages (frontend)
+
+| Path | Page | API |
+|---|---|---|
+| `/host/onboarding/:step?` | Steps `profile`, `address`, `identity`, `business-document` (businesses), `bank-account`, `agreement`; without a step: check and submit, or the status after submission | `/host/onboarding` and its sub-paths, `/addresses` |
+| `/host` | Counts by status; rejected listings with their reason, suspended, approved and draft listings | `GET /host/onboarding`, `GET /host/chargers`, `GET /host/chargers/{id}` for rejected ones |
+| `/host/chargers?status=&page=` | Listing table (cards on phones): status, price, go live, pause, resume, archive | `GET /host/chargers`, `/resume`, `/pause`, `/archive` |
+| `/host/chargers/new` | First step; creates the draft. Verified hosts only | `POST /host/chargers` |
+| `/host/chargers/:id/:step?` | Steps `basics`, `location`, `specifications`, `amenities`, `price`, `photos`, `availability`; without a step: overview, submission and actions | `PUT /host/chargers/{id}`, `/submit`, `/photos`, `/availability` |
+
+- **Saving:** each step saves on its own. `PUT` replaces the whole listing, so `saveListing` reads the current one and lays the step's fields over it. Money and power are sent as the typed decimal text.
+- **Progress:** listing steps are done when the API's `missingFields` names none of their fields; onboarding steps come from `progress.steps`. Approval stages: draft, submitted, in review, approved, live.
+- **What can be edited** follows the backend: everything in DRAFT and REJECTED; everything in APPROVED, PUBLISHED and PAUSED, with a warning on location and charger steps because those changes go back to review; only blocked dates and closure in SUBMITTED, UNDER_REVIEW and SUSPENDED; nothing in ARCHIVED.
+- **Becoming a host** refreshes the session afterwards, because the roles in it come with the token response.
+- **Location:** map pin, current location or typed coordinates (no geocoding).
+- **Photos:** drawn upright, scaled to 1920 px and sent as JPEG by the browser before upload (the backend drops the EXIF rotation). Private photos are fetched with the access token and shown from object URLs, so a later Content Security Policy needs `img-src blob:`.
+- **Bank account:** only the onboarding step the backend requires before submission. There are no earnings or payout pages.
 
 ### Public website (frontend)
 
@@ -390,7 +413,8 @@ Business endpoints: authentication, users, profile, addresses, host capability, 
 - Charger availability management (Prompt 12, backend): per-listing time zone, weekly operating days with daily start/end (overnight supported), custom intervals, minimum/maximum booking duration, advance booking window and minimum notice (within platform settings), blocked dates and time ranges, holidays, temporary closure, calendar of open hours, interval validation for hosts, admins and signed-in drivers (published listings), admin view and audited replacement; submission now requires weekly availability. Booking creation and payment are not implemented.
 - Charger discovery (Prompt 13, backend): public `GET /api/v1/chargers`, `/search`, `/nearby`, `/{id}` and `/{id}/availability` with filters for place, distance, connector, AC/DC, power, price, date/time, rating and amenities, paging and sorting; only discoverable listings and approximate locations. No migration: uses `ix_chargers_discovery`. Limitations: city names must match the host's spelling (no Bangalore/Bengaluru aliases), map areas are searched as a circle (FR-SRCH-06), no vehicle compatibility filter (FR-SRCH-08) or cancellation policy text (FR-DET-05), and no rate limit on the public endpoints.
 - Booking engine (Prompt 14, backend): quote, hold and booking in one locked transaction, idempotent creation, payment boundary (`PaymentGateway` with a simulated provider for dev/test and a disabled one otherwise), verified confirmation, driver and host cancellation with refunds from the booking's own policy, history and details, hold expiry job, refund retry job, status history. Settings come from `system_settings`; `PAYMENT_PROVIDER` is `fake` in dev/test, `none` elsewhere, and `fake` is refused in prod. Limitations: no real provider, webhooks or reconciliation; no check-in, completion, dispute or admin cancellation endpoints although the statuses exist; no earnings rows or notifications; failed or still-processing refunds need the payment prompt; suspending a user or charger does not cancel bookings; no rate limit on quotes.
-- Authentication and profile management (Prompt 16, frontend): registration, login, logout, session restore and refresh, protected and role-based routes, profile, mobile number, addresses and password change, connected to the existing APIs (see §3 Frontend session and account pages). Known limitations: no pages for the emailed verification and password reset links (`/verify-email`, `/reset-password`), no phone verification or profile photo, no host or admin pages.
+- Authentication and profile management (Prompt 16, frontend): registration, login, logout, session restore and refresh, protected and role-based routes, profile, mobile number, addresses and password change, connected to the existing APIs (see §3 Frontend session and account pages). Known limitations: no pages for the emailed verification and password reset links (`/verify-email`, `/reset-password`), no phone verification or profile photo, no admin pages.
 - Charger discovery page (Prompt 17, frontend + small API additions): live search by place, current location or map area, distance, filters (date, time, length, connector, AC/DC, power, price, rating, amenities), sorting, paging, map/list, preview; public listing photos and next free start in the API (see §3 Charger search page). Known limitations: no geocoding, so a place without listed chargers finds nothing and spelling must match the host's; markers only for the current page and not clustered; no booking, reviews list or vehicle filter.
+- Host pages (Prompt 18, frontend): becoming a host and verification with documents, bank account and agreement; dashboard; charger listing in seven steps with map pin, photos, price, weekly hours, blocked dates and temporary closure; submission, approval status, rejection reasons and resubmission; listing table with go live, pause, resume and archive (see §3 Host pages). Known limitations: no Host Agreement text to read, no email confirmation page (`/verify-email`), status changes show after a reload, no admin pages, no payout or earnings pages.
 - Public website (Prompt 15, frontend): responsive navigation and footer, landing, Find chargers shell, Become a host, How it works, About, Contact, FAQ, login and registration shells, not-found page (see §3 Public website). Replaces the scaffold home page that showed the backend health. Known limitations: no Terms or Privacy pages to link from registration.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

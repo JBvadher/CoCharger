@@ -40,7 +40,8 @@
 
 .links {
   display: flex;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
   margin-top: var(--space-2);
   padding: 0;
   border-bottom: 1px solid var(--color-border);
@@ -72,6 +73,10 @@
   gap: var(--space-4);
   min-width: 0;
   max-width: 38rem;
+}
+
+.wide {
+  max-width: none;
 }
 
 .main h1 {

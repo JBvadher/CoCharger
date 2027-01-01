@@ -68,8 +68,8 @@ export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
     'GET /chargers': () => chargerPage([charger]),
     'GET /public/connector-types': () =>
       json(200, [
-        { code: 'TYPE_2', name: 'Type 2 (Mennekes)' },
-        { code: 'CCS2', name: 'CCS Combo 2' },
+        { code: 'TYPE_2', name: 'Type 2 (Mennekes)', currentType: 'AC' },
+        { code: 'CCS2', name: 'CCS Combo 2', currentType: 'DC' },
       ]),
     'GET /public/amenities': () => json(200, [{ code: 'CCTV', name: 'CCTV / security camera' }]),
     ...handlers,
@@ -78,7 +78,12 @@ export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
     const call: Call = {
       key: `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`,
       authorization: new Headers(init.headers).get('Authorization'),
-      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      body:
+        init.body instanceof FormData
+          ? Object.fromEntries(init.body)
+          : init.body
+            ? JSON.parse(String(init.body))
+            : undefined,
     };
     calls.push(call);
     const handler = all[call.key] ?? all[call.key.split('?')[0]!];

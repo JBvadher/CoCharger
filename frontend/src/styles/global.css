@@ -121,6 +121,15 @@ main:focus {
   color: var(--color-muted);
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -187,7 +196,8 @@ textarea {
   resize: vertical;
 }
 
-input[type='checkbox'] {
+input[type='checkbox'],
+input[type='radio'] {
   flex: none;
   width: 1.25rem;
   min-height: 0;

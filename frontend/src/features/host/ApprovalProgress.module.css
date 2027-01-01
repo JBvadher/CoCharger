@@ -1,0 +1,26 @@
+.stages {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  max-width: 40rem;
+  margin: 0;
+  padding: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  list-style: none;
+}
+
+.stages li {
+  padding-top: 0.5rem;
+  border-top: 6px solid var(--color-border);
+}
+
+.stages .reached {
+  border-color: var(--color-green);
+  color: var(--color-text);
+}
+
+.stages [aria-current] {
+  font-weight: 650;
+}

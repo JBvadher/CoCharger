@@ -17,6 +17,17 @@ HTMLDialogElement.prototype.close = function close() {
   this.open = false;
 };
 
+// user-event puts chosen files on the input's `files`, where jsdom's FormData does not look.
+const JsdomFormData = window.FormData;
+globalThis.FormData = class extends JsdomFormData {
+  constructor(form?: HTMLFormElement) {
+    super(form);
+    for (const input of form?.querySelectorAll<HTMLInputElement>('input[type=file]') ?? []) {
+      if (input.files?.[0]) this.set(input.name, input.files[0]);
+    }
+  }
+};
+
 // Every test starts as a visitor who is not logged in; no test reaches a real server.
 beforeEach(() => {
   mockApi();

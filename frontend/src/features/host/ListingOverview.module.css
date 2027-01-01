@@ -1,0 +1,20 @@
+.submit {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 12px;
+  background: var(--color-tint);
+}
+
+.submit ul {
+  padding-left: 1.25rem;
+}
+
+.submit a {
+  display: inline-block;
+  padding-block: 0.25rem;
+}
+
+.photo {
+  max-width: 22rem;
+}

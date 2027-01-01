@@ -8,7 +8,8 @@ interface Props {
   /** The address to change, or null for a new one. */
   address: Address | null;
   onSaved: (saved: Address) => void;
-  onCancel: () => void;
+  /** Left out when there is nothing to go back to. */
+  onCancel?: () => void;
 }
 
 const PLACE_FIELDS = ['line1', 'line2', 'locality', 'city', 'stateRegion', 'postalCode'] as const;
@@ -46,11 +47,13 @@ export default function AddressForm({ address, onSaved, onCancel }: Props) {
         pendingLabel="Saving…"
         validate={(data) => validateAddress(readForm(data, address))}
         onSubmit={async (data) => onSaved(await saveAddress(address?.id ?? null, readForm(data, address)))}
-        actions={(pending) => (
-          <button type="button" className="button button-outline" disabled={pending} onClick={onCancel}>
-            Cancel
-          </button>
-        )}
+        actions={(pending) =>
+          onCancel && (
+            <button type="button" className="button button-outline" disabled={pending} onClick={onCancel}>
+              Cancel
+            </button>
+          )
+        }
       >
         {(errors) => (
           <>

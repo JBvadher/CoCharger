@@ -52,6 +52,10 @@ export interface Option {
   name: string;
 }
 
+export interface ConnectorType extends Option {
+  currentType: 'AC' | 'DC' | 'AC_DC';
+}
+
 // Discovery is public, so these calls go without the session.
 
 /**
@@ -72,7 +76,7 @@ export const getCharger = (id: string) => send<ChargerDetail>(`/chargers/${id}`)
 export const getAvailability = (id: string) =>
   send<{ days: AvailabilityDay[] }>(`/chargers/${id}/availability?days=7`);
 
-export const listConnectorTypes = () => send<Option[]>('/public/connector-types');
+export const listConnectorTypes = () => send<ConnectorType[]>('/public/connector-types');
 
 export const listAmenities = () => send<Option[]>('/public/amenities');
 

@@ -29,10 +29,9 @@ async function parseError(response: Response): Promise<ApiError> {
   });
 }
 
-/** One HTTP call to the API, without session handling. Every failure is an ApiError. */
-export async function send<T>(path: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
+async function request(path: string, init: RequestInit, accessToken?: string): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -47,8 +46,19 @@ export async function send<T>(path: string, init: RequestInit = {}, accessToken?
   if (!response.ok) {
     throw await parseError(response);
   }
+  return response;
+}
+
+/** One HTTP call to the API, without session handling. Every failure is an ApiError. */
+export async function send<T>(path: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
+  const response = await request(path, init, accessToken);
   if (response.status === 204) {
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+/** As `send`, for a file. */
+export async function sendForBlob(path: string, accessToken?: string): Promise<Blob> {
+  return (await request(path, { headers: { Accept: '*/*' } }, accessToken)).blob();
 }

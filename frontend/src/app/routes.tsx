@@ -4,6 +4,11 @@ import ProfilePage from '../features/account/ProfilePage';
 import ChangePasswordPage from '../features/auth/ChangePasswordPage';
 import LoginPage from '../features/auth/LoginPage';
 import RegisterPage from '../features/auth/RegisterPage';
+import HostDashboardPage from '../features/host/HostDashboardPage';
+import ListingPage from '../features/host/ListingPage';
+import ListingsPage from '../features/host/ListingsPage';
+import NewListingPage from '../features/host/NewListingPage';
+import OnboardingPage from '../features/host/OnboardingPage';
 import AboutPage from '../features/public/AboutPage';
 import BecomeHostPage from '../features/public/BecomeHostPage';
 import ContactPage from '../features/public/ContactPage';
@@ -39,10 +44,16 @@ export default function AppRoutes() {
           <Route path="/account/addresses" element={<AddressesPage />} />
           <Route path="/account/password" element={<ChangePasswordPage />} />
 
-          {/* Host and admin pages are added below these guards by their own modules. */}
+          {/* Open to drivers too: this is where they become a host. */}
+          <Route path="/host/onboarding/:step?" element={<OnboardingPage />} />
           <Route element={<RequireRole role="HOST" />}>
+            <Route path="/host" element={<HostDashboardPage />} />
+            <Route path="/host/chargers" element={<ListingsPage />} />
+            <Route path="/host/chargers/new" element={<NewListingPage />} />
+            <Route path="/host/chargers/:chargerId/:step?" element={<ListingPage />} />
             <Route path="/host/*" element={<NotFoundPage />} />
           </Route>
+          {/* Admin pages are added below this guard by their own module. */}
           <Route element={<RequireRole role="ADMIN" />}>
             <Route path="/admin/*" element={<NotFoundPage />} />
           </Route>

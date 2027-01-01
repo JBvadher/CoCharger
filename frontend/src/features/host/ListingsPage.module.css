@@ -1,0 +1,106 @@
+.filter {
+  display: grid;
+  gap: 0.375rem;
+  max-width: 18rem;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+/* On phones each row is a block with labelled lines. */
+.table,
+.table tbody,
+.table tr,
+.table th,
+.table td {
+  display: block;
+}
+
+.table thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.table tr {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.table th {
+  font-weight: inherit;
+  text-align: left;
+}
+
+.table td::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.table td:last-child::before {
+  content: none;
+}
+
+.charger {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.charger a {
+  font-weight: 650;
+}
+
+.charger p {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+@media (min-width: 64rem) {
+  .table {
+    display: table;
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .table thead {
+    position: static;
+    display: table-header-group;
+    clip-path: none;
+  }
+
+  .table tbody {
+    display: table-row-group;
+  }
+
+  .table tr {
+    display: table-row;
+  }
+
+  .table th,
+  .table td {
+    display: table-cell;
+    padding: var(--space-3) var(--space-3) var(--space-3) 0;
+    border-top: 1px solid var(--color-border);
+    vertical-align: middle;
+  }
+
+  .table thead th {
+    border: 0;
+    color: var(--color-muted);
+    font-size: var(--font-size-small);
+  }
+
+  .table td::before {
+    content: none;
+  }
+
+  .table td:last-child {
+    width: 15rem;
+    padding-right: 0;
+  }
+}

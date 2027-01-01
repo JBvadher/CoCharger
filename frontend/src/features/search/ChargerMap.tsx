@@ -1,16 +1,12 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef, useState } from 'react';
+import { addTiles, INDIA } from '../../lib/mapTiles';
 import { formatMoney } from '../../lib/formatMoney';
 import type { ChargerSummary } from './api';
 import styles from './ChargerMap.module.css';
 import { RADIUS_OPTIONS, type Centre } from './searchParams';
 
-const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ATTRIBUTION =
-  import.meta.env.VITE_MAP_ATTRIBUTION ||
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-const INDIA = L.latLngBounds([8, 68.5], [35.5, 97.5]);
 const GREEN = '#0b4f3a';
 
 interface Props {
@@ -43,10 +39,7 @@ export default function ChargerMap({ chargers, centre, origin, highlightedId, on
     const map = L.map(container.current!, { maxZoom: 16, minZoom: 3 });
     mapRef.current = map;
     layer.current = L.layerGroup().addTo(map);
-    L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, referrerPolicy: 'strict-origin-when-cross-origin' })
-      .on('tileerror', () => setTilesFailed(true))
-      .on('tileload', () => setTilesFailed(false))
-      .addTo(map);
+    addTiles(map, setTilesFailed);
     map.on('moveend', () => {
       if (!moving.current) setMoved(true);
     });

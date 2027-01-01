@@ -1,0 +1,27 @@
+.map {
+  /* Keeps Leaflet's high z-indexes inside the map. */
+  isolation: isolate;
+  height: 20rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius);
+  background: var(--color-tint);
+  font-family: inherit;
+}
+
+.pin::before {
+  content: '';
+  display: block;
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--color-on-dark);
+  border-radius: 50% 50% 50% 0;
+  background: var(--color-green);
+  box-shadow: 0 0 0 1px var(--color-navy);
+  transform: rotate(-45deg);
+}
+
+.note {
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}

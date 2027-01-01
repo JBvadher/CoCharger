@@ -1,0 +1,58 @@
+.status {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: 12px;
+  background: var(--color-tint);
+}
+
+.status h2 {
+  font-size: 1.5rem;
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.counts > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 0.125rem;
+  padding: var(--space-3) var(--space-4);
+  /* Lines between the cells only: the outer ones are cut off by the rounded box. */
+  margin: 0 -1px -1px 0;
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.counts dt {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.counts dd {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.task {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.task p {
+  color: var(--color-muted);
+}
+
+@media (min-width: 48rem) {
+  .counts {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}

@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { errorMessage } from '../api/errorMessage';
 import { ApiError } from '../api/errors';
 import styles from './Form.module.css';
@@ -15,7 +15,8 @@ interface Props {
   resetOnSuccess?: boolean;
   /** Extra buttons next to the submit button. */
   actions?: (pending: boolean) => ReactNode;
-  children: (errors: FieldErrors) => ReactNode;
+  /** `changed` is for entries set from code, which fire no change event: it names the fields that changed. */
+  children: (errors: FieldErrors, changed: (...names: string[]) => void) => ReactNode;
 }
 
 /** Trimmed text of one field. */
@@ -25,7 +26,8 @@ export function text(data: FormData, name: string): string {
 
 /**
  * Checks the fields, sends once, and shows progress, success and errors. Input names match the API's
- * field names, so field errors from the server land on the right input.
+ * field names, so field errors from the server land on the right input. While it has unsaved changes the
+ * form element carries `data-dirty` (see lib/unsavedChanges.ts).
  */
 export default function Form({
   submitLabel,
@@ -40,6 +42,7 @@ export default function Form({
   const [failure, setFailure] = useState('');
   const [success, setSuccess] = useState('');
   const [pending, setPending] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   function showFieldErrors(form: HTMLFormElement, found: FieldErrors): boolean {
     setErrors(found);
@@ -60,6 +63,7 @@ export default function Form({
     setPending(true);
     try {
       const message = await onSubmit(data);
+      delete form.dataset.dirty;
       if (resetOnSuccess) form.reset();
       setSuccess(message ?? '');
     } catch (error) {
@@ -71,9 +75,22 @@ export default function Form({
     }
   }
 
+  /** A corrected entry loses its error until the next check. */
+  function changed(...names: string[]) {
+    formRef.current!.dataset.dirty = 'true';
+    setSuccess('');
+    setErrors((current) => ({ ...current, ...Object.fromEntries(names.map((name) => [name, undefined])) }));
+  }
+
   return (
-    <form className={styles.form} onSubmit={handleSubmit} onChange={() => setSuccess('')} noValidate>
-      {children(errors)}
+    <form
+      ref={formRef}
+      className={styles.form}
+      onSubmit={handleSubmit}
+      onChange={(event) => changed((event.target as EventTarget as HTMLInputElement).name)}
+      noValidate
+    >
+      {children(errors, changed)}
       {failure && (
         <p role="alert" className="alert">
           {failure}

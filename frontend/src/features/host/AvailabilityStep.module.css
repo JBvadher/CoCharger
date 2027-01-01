@@ -1,0 +1,70 @@
+.schedule {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.day {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.day legend {
+  float: left; /* inside the box instead of on its border */
+  padding: 0;
+  font-weight: 650;
+}
+
+.window {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.window select {
+  width: 6.5rem;
+}
+
+.window p {
+  flex-basis: 100%;
+}
+
+.dayActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.small {
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-green);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.heading:focus {
+  outline: none;
+}
+
+.week {
+  display: grid;
+}
+
+.week > div {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  padding-block: 0.375rem;
+  border-top: 1px solid var(--color-border);
+}

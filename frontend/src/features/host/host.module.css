@@ -1,0 +1,136 @@
+/* Shared by the host pages. */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.head h1 {
+  overflow-wrap: anywhere;
+}
+
+.head h1:focus {
+  outline: none;
+}
+
+.withSteps {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.content {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 40rem;
+}
+
+.content h2,
+.section h2 {
+  font-size: 1.5rem;
+}
+
+.section {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.pair {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.saved {
+  color: var(--color-green);
+  font-weight: 600;
+}
+
+.saved:empty {
+  display: none;
+}
+
+.reason {
+  padding: var(--space-3);
+  border-left: 4px solid var(--color-danger);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.reason strong {
+  display: block;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.actions > p {
+  flex-basis: 100%;
+}
+
+.check {
+  display: flex;
+  align-items: start;
+  gap: 0.625rem;
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.facts dt {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 40rem) {
+  .pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 64rem) {
+  .withSteps {
+    grid-template-columns: 15rem minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+}

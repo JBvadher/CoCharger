@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { useSession } from '../../api/session';
 import PageHeader from '../../components/PageHeader';
 import QuestionList from '../../components/QuestionList';
 import EarningsExample from './EarningsExample';
@@ -6,6 +7,7 @@ import styles from './BecomeHostPage.module.css';
 import { HOST_FAQS } from './faqs';
 
 export default function BecomeHostPage() {
+  const signedIn = useSession().status === 'authenticated';
   return (
     <>
       <title>Become a host | EVShare</title>
@@ -49,8 +51,8 @@ export default function BecomeHostPage() {
         <div className="prose">
           <h2>Questions hosts ask</h2>
           <p>
-            <Link to="/register" className="button">
-              Sign up to host
+            <Link to={signedIn ? '/host/onboarding' : '/register'} className="button">
+              {signedIn ? 'Start hosting' : 'Sign up to host'}
             </Link>
           </p>
         </div>

@@ -158,7 +158,7 @@ describe('logout and protected routes', () => {
   it.each([
     ['/host', ['DRIVER'], 'You don’t have access to this page'],
     ['/admin/users', ['DRIVER', 'HOST'], 'You don’t have access to this page'],
-    ['/host', ['DRIVER', 'HOST'], 'Page not found'],
+    ['/host', ['DRIVER', 'HOST'], 'Hosting'],
     ['/admin/users', ['ADMIN', 'DRIVER'], 'Page not found'],
   ] as const)('opens %s for roles %s as "%s"', async (path, roles, heading) => {
     mockApi({ 'POST /auth/refresh': () => tokens('t', { roles: [...roles] }) });
