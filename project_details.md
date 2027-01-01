@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has no login or profile pages yet. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has the public website and unconnected login, registration and Find chargers shells (Prompt 15), but no working login, profile, search or booking. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -108,10 +108,16 @@ CoCharger/
 ├── frontend/                        # React 19 + TypeScript (strict) + Vite 8
 │   ├── package.json, package-lock.json, .npmrc         # exact versions, engine-strict
 │   ├── vite.config.ts                                  # envDir = repo root, /api proxy, Vitest
-│   ├── index.html, tsconfig*.json
+│   ├── index.html, tsconfig*.json, public/favicon.svg
 │   └── src/
 │       ├── main.tsx
-│       ├── app/ (App, routes, HomePage, NotFoundPage)
+│       ├── app/ (App, routes, Header, Footer, Logo, NotFoundPage)
+│       ├── components/ (PageHeader, Field, QuestionList)   # only parts used by several pages
+│       ├── features/
+│       │   ├── public/ (Home, BecomeHost, HowItWorks, About, Contact, Faq pages; EarningsExample, StepList, faqs.ts)
+│       │   ├── search/ (FindChargersPage, DayStrip, sampleChargers.ts)
+│       │   └── auth/ (LoginPage, RegisterPage, AuthForm, validation.ts)
+│       ├── lib/formatMoney.ts
 │       ├── api/ (client.ts, errors.ts)
 │       ├── styles/ (tokens.css, global.css)
 │       └── test/setup.ts
@@ -127,6 +133,22 @@ CoCharger/
 ```
 
 Planned additions: business modules under `backend/src/main/java/com/evshare/<module>/` and `frontend/src/features/<feature>/` (docs/architecture.md §2.2, §3.1); Ubuntu deployment scripts under `scripts/deploy/` (isolated from application code; replaces the `deploy/` folder named in architecture §15.2).
+
+### Public website (frontend)
+
+| Path | Page | Data |
+|---|---|---|
+| `/` | Landing page with place search (goes to `/chargers?place=`) | Sample listings, fixed earnings example |
+| `/chargers` | Find chargers shell: place, connector and AC/DC filters kept in the URL (`place`, `connectorType`, `chargerType`) | `sampleChargers.ts`, labelled as samples and filtered in the browser; no API call, details page, map or booking |
+| `/become-a-host`, `/how-it-works`, `/about`, `/faq` | Content pages | Static text based on docs/business-rules.md |
+| `/contact` | Opens the visitor's email app with the message filled in | `VITE_SUPPORT_EMAIL`; no contact API |
+| `/login`, `/register` | Form shells with field checks matching BR-ACC-02 | Nothing is sent or stored; the pages say so |
+| anything else | Page not found | – |
+
+- Styling: CSS custom properties in `styles/tokens.css` (deep green `#0b4f3a`, electric green `#2ef08b`, navy `#0b1b2b`, off-white `#f6f8f4`), shared elements in `global.css`, CSS Modules per component. Electric green is used only as a fill or on dark backgrounds because its contrast on white is too low. Font: Archivo, served from our own origin.
+- Layout: one column on phones, multi-column from 48rem/60rem; the navigation becomes a menu button below 60rem.
+- Each page renders its own `<title>`. After an in-app navigation the page scrolls to the top and focus moves to `<main>`.
+- The public texts state platform defaults (12% commission, 10-minute hold, 100/50/0% refunds, 30 minutes to 12 hours, 7-day payout wait). They are static: if an admin changes those settings, `faqs.ts`, `EarningsExample`, `HomePage`, `BecomeHostPage` and `HowItWorksPage` must be updated too.
 
 ### Configuration
 
@@ -320,7 +342,7 @@ Business endpoints: authentication, users, profile, addresses, host capability, 
 
 **Backend** (`backend/pom.xml`; versions managed by the Spring Boot 4.1.3 parent BOM): `spring-boot-starter-webmvc`, `-validation`, `-security`, `-data-jpa` (Hibernate 7.4.15.Final), `-flyway` + `flyway-mysql` (Flyway 12.4.0), `-actuator`, `mysql-connector-j` 26.10.0 (runtime), `springdoc-openapi-starter-webmvc-ui` 3.2.0 (outside the BOM, pinned in `springdoc.version`), `spring-boot-starter-security-oauth2-resource-server` (Spring Security's Nimbus JWT encoder/decoder; no other JWT library). Test: `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `-webmvc-test`, `-security-test`, `spring-boot-testcontainers`, `testcontainers-junit-jupiter` / `testcontainers-mysql` 2.0.5. Build: Maven 3.9.16 via Maven Wrapper 3.3.4, `maven-failsafe-plugin` for `*IT` tests. Remaining starters from architecture §17 (mail, thymeleaf, imageio-webp) are added in the phase that first uses them.
 
-**Frontend** (`frontend/package.json`, exact versions, `package-lock.json` committed): `react` 19.3.1, `react-dom` 19.3.1, `react-router` 8.5.3. Dev: `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `typescript` 7.0.2, `vitest` 5.1.2, `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/jest-dom` 8.0.0, `@testing-library/user-event` 14.6.14, `@types/react` 19.3.3, `@types/react-dom` 19.3.0, `@types/node` 22.20.7. `leaflet` is added with the search/map feature. ESLint is deferred (not yet added).
+**Frontend** (`frontend/package.json`, exact versions, `package-lock.json` committed): `react` 19.3.1, `react-dom` 19.3.1, `react-router` 8.5.3, `@fontsource-variable/archivo` 6.0.2 (self-hosted font files, OFL-1.1). Dev: `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `typescript` 7.0.2, `vitest` 5.1.2, `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2, `@testing-library/jest-dom` 8.0.0, `@testing-library/user-event` 14.6.14, `@types/react` 19.3.3, `@types/react-dom` 19.3.0, `@types/node` 22.20.7. `leaflet` is added with the search/map feature. ESLint is deferred (not yet added).
 
 **Tooling:** Java 21, Node.js ≥ 22.12 (Vite 8), MySQL 8.0+ (8.4 used for Docker/tests).
 
@@ -338,4 +360,5 @@ Business endpoints: authentication, users, profile, addresses, host capability, 
 - Charger availability management (Prompt 12, backend): per-listing time zone, weekly operating days with daily start/end (overnight supported), custom intervals, minimum/maximum booking duration, advance booking window and minimum notice (within platform settings), blocked dates and time ranges, holidays, temporary closure, calendar of open hours, interval validation for hosts, admins and signed-in drivers (published listings), admin view and audited replacement; submission now requires weekly availability. Booking creation and payment are not implemented.
 - Charger discovery (Prompt 13, backend): public `GET /api/v1/chargers`, `/search`, `/nearby`, `/{id}` and `/{id}/availability` with filters for place, distance, connector, AC/DC, power, price, date/time, rating and amenities, paging and sorting; only discoverable listings and approximate locations. No migration: uses `ix_chargers_discovery`. Limitations: city names must match the host's spelling (no Bangalore/Bengaluru aliases), no photos in public responses yet, no map-viewport search (FR-SRCH-06), vehicle compatibility filter (FR-SRCH-08) or cancellation policy text (FR-DET-05), and no rate limit on the public endpoints.
 - Booking engine (Prompt 14, backend): quote, hold and booking in one locked transaction, idempotent creation, payment boundary (`PaymentGateway` with a simulated provider for dev/test and a disabled one otherwise), verified confirmation, driver and host cancellation with refunds from the booking's own policy, history and details, hold expiry job, refund retry job, status history. Settings come from `system_settings`; `PAYMENT_PROVIDER` is `fake` in dev/test, `none` elsewhere, and `fake` is refused in prod. Limitations: no real provider, webhooks or reconciliation; no check-in, completion, dispute or admin cancellation endpoints although the statuses exist; no earnings rows or notifications; failed or still-processing refunds need the payment prompt; suspending a user or charger does not cancel bookings; no rate limit on quotes.
+- Public website (Prompt 15, frontend): responsive navigation and footer, landing, Find chargers shell, Become a host, How it works, About, Contact, FAQ, login and registration shells, not-found page (see §3 Public website). Replaces the scaffold home page that showed the backend health. Known limitations: no API connection, no Terms or Privacy pages to link from registration, no map.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

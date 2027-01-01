@@ -1,0 +1,160 @@
+.hero {
+  padding-block: clamp(2.5rem, 1.5rem + 4vw, 5.5rem);
+  background: var(--color-green);
+  color: var(--color-on-dark);
+}
+
+.heroGrid {
+  display: grid;
+  gap: var(--space-6);
+  align-items: center;
+}
+
+.heroGrid > * {
+  min-width: 0;
+}
+
+.lead {
+  max-width: 50ch;
+  margin-top: var(--space-4);
+  color: var(--color-on-dark-muted);
+  font-size: 1.1875rem;
+}
+
+.search {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 34rem;
+  margin-top: var(--space-5);
+}
+
+.hostLink {
+  margin-top: var(--space-4);
+}
+
+.hostLink a {
+  color: var(--color-electric);
+}
+
+.board {
+  --strip-taken: #2a3d50;
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-navy);
+}
+
+.board figcaption {
+  color: var(--color-on-dark-muted);
+  font-size: var(--font-size-small);
+}
+
+.board ul {
+  padding: 0;
+  list-style: none;
+}
+
+.board li {
+  margin-top: var(--space-3);
+}
+
+.board li p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  line-height: 1.4;
+}
+
+.board .spec {
+  margin-bottom: 0.375rem;
+  color: var(--color-on-dark-muted);
+  font-size: var(--font-size-small);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-5);
+  margin-block: var(--space-5);
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  border-top: 4px solid var(--color-green);
+  padding-top: var(--space-3);
+  counter-increment: step;
+}
+
+.steps h3::before {
+  content: counter(step) '. ';
+}
+
+.steps p {
+  max-width: 44ch;
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+}
+
+.privacy {
+  background: var(--color-tint);
+}
+
+.privacyGrid {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.compare {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.compare dt {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-h3);
+  font-weight: 650;
+}
+
+.compare dd {
+  border-top: 1px solid rgb(11 79 58 / 28%);
+  padding-block: 0.625rem;
+}
+
+.hosts {
+  display: grid;
+  gap: var(--space-5);
+  align-items: center;
+}
+
+@media (min-width: 36rem) {
+  .search {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+  }
+
+  .compare {
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-5);
+  }
+}
+
+@media (min-width: 48rem) {
+  .steps {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 60rem) {
+  .heroGrid {
+    grid-template-columns: 1.1fr 1fr;
+    gap: clamp(3rem, 6vw, 6rem);
+  }
+
+  .privacyGrid,
+  .hosts {
+    grid-template-columns: 1fr 1.15fr;
+    gap: clamp(3rem, 6vw, 6rem);
+  }
+}

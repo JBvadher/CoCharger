@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 14)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 15)_
 
 ## Current phase
 
-**Booking engine (Prompt 14, backend): complete.** Drivers can get a price quote, hold and book a slot, confirm it with a verified payment, cancel under the refund policy, and see history and details; hosts can see and cancel bookings of their chargers; unpaid holds expire on their own. Payment is a boundary with a simulated provider for development and tests: **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**. Still no frontend pages beyond the skeleton.
+**Public website (Prompt 15, frontend): complete.** All public pages exist and are responsive. Nothing in the frontend calls the API yet: Find chargers shows labelled sample listings, and login and registration are shells that send nothing. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
 
 ## Completed prompts
 
@@ -360,6 +360,34 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 15 – Public website and frontend foundation (2027-01-01)
+
+**Scope:** navigation, footer, design tokens, nine public pages/shells, not-found page. No booking, no API connection.
+
+**Decisions**
+- Sample listings and the example day are labelled as samples on the page; cards have no booking or details buttons.
+- Login and registration check the fields, then say that nothing was sent. Contact uses the visitor's email app, because there is no contact API.
+- The backend health text was removed from the home page (visitors should not see it); `/api/v1/health` still works through the dev proxy.
+- Shared components only where several pages use them: `PageHeader`, `Field`, `QuestionList`, `EarningsExample`, `DayStrip`, `StepList`, `AuthForm`.
+
+**Files created:** `frontend/public/favicon.svg`; `frontend/src/app/` `Header`, `Footer`, `Logo` (with CSS Modules), `App.test.tsx`; `frontend/src/components/` `PageHeader`, `Field`, `QuestionList`; `frontend/src/features/public/`, `features/search/`, `features/auth/` (pages, styles, tests); `frontend/src/lib/formatMoney.ts`.
+
+**Files modified:** `frontend/` `index.html`, `package.json`, `package-lock.json`, `src/main.tsx`, `src/vite-env.d.ts`, `src/app/` `App`, `routes`, `NotFoundPage`, `src/styles/` `tokens.css`, `global.css`, `src/test/setup.ts`; `.env.example`, `README.md`, `project_details.md`, `PROJECT_STATUS.md`. **Removed:** `src/app/HomePage.tsx` and its test (replaced by `features/public/HomePage.tsx`).
+
+**Dependencies added:** `@fontsource-variable/archivo` 6.0.2. **APIs:** none. **Database changes:** none. **Environment:** `VITE_SUPPORT_EMAIL` (optional).
+
+**Tests executed (actual results)**
+- `npm test`: **26/26** passed (5 files; new: all pages with title and heading, no dead links, menu keyboard handling, search filters, form checks, contact page).
+- `npm run build` (includes the type check): passed; JS 90.5 KB and CSS 4.4 KB gzipped.
+- Chromium, all pages at 1440, 820, 375 and 320 px: no horizontal overflow and no console errors.
+- Backend not touched; not re-run.
+
+**Known limitations**
+- Sample data only; no map, charger details or booking pages.
+- No Terms of Service or Privacy Policy pages exist, so the registration checkbox has nothing to link to.
+- Commission, refund and booking limits in the texts are fixed copies of the platform defaults.
+- Checked in Chromium on Linux only.
+
 ### Prompt 14 – Booking engine (2027-01-01)
 
 **Scope:** quote, temporary hold, booking creation, confirmation after verified payment, cancellation, history, details, hold expiry, status history, concurrency protection, payment boundary only.
@@ -580,16 +608,18 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend pages for auth, profile, vehicles, host onboarding and charger listings are not built yet.
+- Frontend: connect login, registration and Find chargers to the API; profile, vehicles, host onboarding, charger listings, charger details and booking pages are not built yet.
+- Terms of Service and Privacy Policy texts and pages are needed before registration opens.
+- `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
 - Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The recommended next backend prompt is the payment integration. The frontend authentication prompt below is still pending and can run before or after it.
+The recommended next frontend prompt is authentication (second prompt below); it replaces the login and registration shells. The payment integration is the next backend prompt and can run before or after it.
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
 
 Pending frontend prompt:
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§2, §5, §12) and docs/api-conventions.md (§8). Phase 4b: frontend authentication only, using the existing backend endpoints (`/api/v1/auth/*`, `/api/v1/me`). Implement in `frontend/src/features/auth/`: typed API functions and DTO types, an `AuthProvider`/`useAuth` context that keeps the access token in memory only, restores the session on page load with `POST /auth/refresh`, refreshes once on `401 TOKEN_EXPIRED` and retries (single-flight, so parallel requests share one refresh), and logs out on refresh failure; pages Login, Register (with terms checkbox), Verify email (reads the token from the URL fragment `#token=`), Resend verification, Forgot password, Reset password (fragment token), Change password; route guards `RequireAuth` and `RequireRole` (ADMIN, HOST) and a header showing the signed-in account with Logout. Show backend error codes (`INVALID_CREDENTIALS`, `LOGIN_LOCKED` with retry time, `EMAIL_ALREADY_REGISTERED`, `PASSWORD_POLICY`, `INVALID_OR_EXPIRED_TOKEN`, `RATE_LIMITED`) as friendly messages. Requests must use `credentials: 'same-origin'`. No profile, host or charger features. Add React Testing Library tests for the context (refresh on load, single-flight refresh, logout) and each page's success and error states; run `npm test`, `npm run typecheck`, `npm run build`, and a manual end-to-end check against the dev backend with the seeded accounts. Update README.md, project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§2, §5, §12) and docs/api-conventions.md (§8). Phase 4b: frontend authentication only, using the existing backend endpoints (`/api/v1/auth/*`, `/api/v1/me`). Implement in `frontend/src/features/auth/`: typed API functions and DTO types, an `AuthProvider`/`useAuth` context that keeps the access token in memory only, restores the session on page load with `POST /auth/refresh`, refreshes once on `401 TOKEN_EXPIRED` and retries (single-flight, so parallel requests share one refresh), and logs out on refresh failure; pages Login, Register (with terms checkbox; build on the existing `LoginPage`, `RegisterPage`, `AuthForm` and remove their "not open yet" texts), Verify email (reads the token from the URL fragment `#token=`), Resend verification, Forgot password, Reset password (fragment token), Change password; route guards `RequireAuth` and `RequireRole` (ADMIN, HOST) and a header showing the signed-in account with Logout. Show backend error codes (`INVALID_CREDENTIALS`, `LOGIN_LOCKED` with retry time, `EMAIL_ALREADY_REGISTERED`, `PASSWORD_POLICY`, `INVALID_OR_EXPIRED_TOKEN`, `RATE_LIMITED`) as friendly messages. Requests must use `credentials: 'same-origin'`. No profile, host or charger features. Add React Testing Library tests for the context (refresh on load, single-flight refresh, logout) and each page's success and error states; run `npm test`, `npm run typecheck`, `npm run build`, and a manual end-to-end check against the dev backend with the seeded accounts. Update README.md, project_details.md and PROJECT_STATUS.md and commit.

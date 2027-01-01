@@ -1,0 +1,43 @@
+.columns {
+  display: grid;
+  gap: var(--space-section);
+}
+
+.refunds {
+  background: var(--color-tint);
+}
+
+.refunds table {
+  width: 100%;
+  max-width: 44rem;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+}
+
+.refunds caption {
+  padding-bottom: var(--space-3);
+  color: var(--color-muted);
+  text-align: left;
+}
+
+.refunds th,
+.refunds td {
+  border-bottom: 1px solid rgb(11 79 58 / 28%);
+  padding-block: 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.refunds :is(th, td):last-child {
+  padding-left: var(--space-4);
+  font-weight: 650;
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (min-width: 52rem) {
+  .columns {
+    grid-template-columns: 1fr 1fr;
+    gap: clamp(3rem, 6vw, 6rem);
+  }
+}

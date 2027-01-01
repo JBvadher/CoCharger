@@ -1,0 +1,41 @@
+.list {
+  border-top: 1px solid var(--color-border);
+}
+
+.list details {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.list summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 3.5rem;
+  padding-block: var(--space-2);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.list summary::-webkit-details-marker {
+  display: none;
+}
+
+.list summary::after {
+  content: '+';
+  flex: none;
+  color: var(--color-green);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.list details[open] summary::after {
+  content: '−';
+}
+
+.list p {
+  max-width: 64ch;
+  padding-bottom: var(--space-4);
+  color: var(--color-muted);
+}

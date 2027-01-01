@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments go through a boundary with a simulated provider for development only; **no real payment provider is connected yet**. The frontend has no login, profile, search or booking pages yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments go through a boundary with a simulated provider for development only; **no real payment provider is connected yet**. The frontend has the public website (landing, find chargers, become a host, how it works, about, contact, FAQ) and login and registration shells; it is **not connected to the APIs yet**: Find chargers shows labelled sample listings, and the login and registration forms send nothing. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -56,6 +56,7 @@ Backend settings you may want to change (all optional in development; full list 
 | `DATA_ENCRYPTION_KEY` | empty in dev (random key per run) | Base64 key of exactly 32 random bytes (AES-256-GCM) for payout account numbers and host verification documents. **Required in prod; keep it safe and backed up: losing it makes that data unreadable.** Set it in dev too if you want uploaded documents to stay readable after a restart. Generate with the same `node -e` command as `JWT_SECRET` |
 | `STORAGE_DIR` | `./data/uploads` (relative to the backend folder) | File storage (encrypted verification documents, charger listing photos). Use an absolute path in prod, outside any web root, and include it in backups |
 | `HOST_AGREEMENT_VERSION` | `2026-12-01` | Current Host Agreement version hosts must accept before submitting onboarding |
+| `VITE_SUPPORT_EMAIL` | empty | Public support address on the Contact page (compiled into the frontend, so set it before `npm run build`). While empty the page says the inbox is not open yet |
 
 The single root `.env` is read by both the backend (Spring Boot `spring.config.import`) and the frontend dev server (Vite). Real environment variables override it. `.env` is git-ignored; never commit it. `VITE_*` variables are compiled into browser code and must never hold secrets.
 
@@ -108,7 +109,9 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. The home page shows "Backend: UP" when the backend is reachable. The dev server proxies `/api` to `DEV_BACKEND_URL` (default `http://localhost:8080`), so no CORS setup is needed.
+Open http://localhost:5173. The public website works without the backend. To check that the backend is reachable through the dev proxy, open http://localhost:5173/api/v1/health.
+
+Pages: `/`, `/chargers`, `/become-a-host`, `/how-it-works`, `/about`, `/contact`, `/faq`, `/login`, `/register`. The dev server proxies `/api` to `DEV_BACKEND_URL` (default `http://localhost:8080`), so no CORS setup is needed.
 
 ## Authentication in development
 

@@ -1,22 +1,37 @@
 :root {
-  --color-bg: #ffffff;
-  --color-surface: #f5f7f6;
-  --color-text: #1b1f1d;
-  --color-muted: #5b6460;
-  --color-primary: #0f7b4f;
-  --color-primary-contrast: #ffffff;
-  --color-danger: #b42318;
-  --color-border: #d9dfdc;
+  --color-green: #0b4f3a;
+  --color-green-dark: #083a2b;
+  /* Electric green is a fill or a colour on dark backgrounds; it is too light for text on white. */
+  --color-electric: #2ef08b;
+  --color-navy: #0b1b2b;
 
-  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-size-base: 1rem;
+  --color-bg: #f6f8f4;
+  --color-surface: #ffffff;
+  --color-tint: #e4efe6;
+  --color-text: var(--color-navy);
+  --color-muted: #4b5b66;
+  --color-on-dark: #ffffff;
+  --color-on-dark-muted: #c5d6ce;
+  --color-border: #d3dcd4;
+  --color-control-border: #7b8a86;
+  --color-danger: #b42318;
+
+  --font-family: 'Archivo Variable', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-size-small: 0.9375rem;
+  --font-size-base: 1.0625rem;
+  --font-size-h3: 1.25rem;
+  --font-size-h2: clamp(1.625rem, 1.2rem + 1.7vw, 2.375rem);
+  --font-size-h1: clamp(2.125rem, 1.4rem + 3.2vw, 3.625rem);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 1rem;
   --space-4: 1.5rem;
   --space-5: 2rem;
+  --space-6: 3rem;
+  --space-section: clamp(3.5rem, 2rem + 6vw, 6.5rem);
 
   --radius: 8px;
-  --max-width: 72rem;
+  --max-width: 74rem;
+  --gutter: clamp(1.25rem, 4vw, 2.5rem);
 }

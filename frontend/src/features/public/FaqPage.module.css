@@ -1,0 +1,15 @@
+.groups {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.groups section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (min-width: 60rem) {
+  .groups section {
+    grid-template-columns: 1fr 2.2fr;
+  }
+}
