@@ -4,6 +4,12 @@ import LogoutButton from '../features/auth/LogoutButton';
 import styles from './AccountLayout.module.css';
 import Logo from './Logo';
 
+const DRIVER_LINKS = [
+  { to: '/dashboard', label: 'Dashboard' },
+  { to: '/bookings', label: 'My bookings' },
+  { to: '/vehicles', label: 'My vehicles' },
+];
+
 const ACCOUNT_LINKS = [
   { to: '/account/profile', label: 'Profile' },
   { to: '/account/addresses', label: 'Addresses' },
@@ -21,8 +27,9 @@ const BECOME_HOST_LINKS = [{ to: '/host/onboarding', label: 'Become a host' }];
 /** Frame of the signed-in pages. */
 export default function AccountLayout() {
   const user = useOutletContext<SessionUser>();
-  const hosting = useLocation().pathname.startsWith('/host');
-  const links = [...(user.roles.includes('HOST') ? HOST_LINKS : BECOME_HOST_LINKS), ...ACCOUNT_LINKS];
+  const isForm = useLocation().pathname.startsWith('/account');
+  const hostLinks = user.roles.includes('HOST') ? HOST_LINKS : BECOME_HOST_LINKS;
+  const links = [...DRIVER_LINKS, ...hostLinks, ...ACCOUNT_LINKS];
 
   return (
     <>
@@ -50,7 +57,7 @@ export default function AccountLayout() {
             </ul>
           </nav>
         </div>
-        <main id="main" tabIndex={-1} className={`${styles.main} ${hosting ? styles.wide : ''}`}>
+        <main id="main" tabIndex={-1} className={`${styles.main} ${isForm ? '' : styles.wide}`}>
           {/* A different user gets fresh pages, never the previous user's data. */}
           <Outlet key={user.id} context={user} />
         </main>

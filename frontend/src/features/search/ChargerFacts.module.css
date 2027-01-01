@@ -1,0 +1,26 @@
+.price strong {
+  font-size: 1.5rem;
+}
+
+/* Text written by hosts: keep their line breaks, never overflow. */
+.facts dd {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  margin-top: var(--space-2);
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 8.5rem 1fr;
+  gap: var(--space-3);
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-small);
+}
+
+.facts dt {
+  color: var(--color-muted);
+}

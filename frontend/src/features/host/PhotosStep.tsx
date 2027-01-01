@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { errorMessage } from '../../api/errorMessage';
 import { ApiError } from '../../api/errors';
 import { addPhoto, deletePhoto, setCoverPhoto, type Listing } from './api';
-import shared from './host.module.css';
+import shared from '../../components/Page.module.css';
 import HostPhoto from './HostPhoto';
 import styles from './PhotosStep.module.css';
 import { preparePhoto } from './preparePhoto';

@@ -1,6 +1,5 @@
+import type { Tone } from '../../components/StatusBadge';
 import type { HostStatus, ListingStatus, MissingField } from './api';
-
-export type Tone = 'live' | 'waiting' | 'attention' | 'plain';
 
 export const LISTING_STATUS: Record<ListingStatus, { label: string; tone: Tone; text: string }> = {
   DRAFT: { label: 'Draft', tone: 'plain', text: 'Only you can see this listing. Finish it and submit it for approval.' },

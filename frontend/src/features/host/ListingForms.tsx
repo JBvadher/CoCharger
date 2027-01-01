@@ -8,7 +8,7 @@ import LoadError from '../../components/LoadError';
 import { shortName } from '../search/labels';
 import { listAmenities, listConnectorTypes } from '../search/api';
 import { createListing, saveListing, type ChargerType, type Listing, type ListingInput } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import { PARKING_TYPES, PROPERTY_TYPES } from './labels';
 import {
   POWER_RANGE,

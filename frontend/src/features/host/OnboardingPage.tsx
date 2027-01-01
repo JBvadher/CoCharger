@@ -7,7 +7,7 @@ import LoadError from '../../components/LoadError';
 import { useUnsavedWarning } from '../../lib/unsavedChanges';
 import { getProfile } from '../account/api';
 import { becomeHost, getOnboarding, saveHostProfile, submitOnboarding, type Onboarding, type OnboardingStep } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import { HOST_STATUS } from './labels';
 import {
   AddressStep,
@@ -17,7 +17,7 @@ import {
   HostProfileFields,
   ProfileStep,
 } from './OnboardingForms';
-import StatusBadge from './StatusBadge';
+import StatusBadge from '../../components/StatusBadge';
 import StepNav from './StepNav';
 
 const STEPS: Partial<Record<OnboardingStep, { id: string; label: string }>> = {

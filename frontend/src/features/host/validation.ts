@@ -1,5 +1,6 @@
 import type { FieldErrors } from '../../components/Form';
 import { text } from '../../components/Form';
+import { decimalError } from '../../lib/decimalError';
 import { dayName } from './labels';
 import type { OpenHours } from './api';
 
@@ -8,11 +9,6 @@ import type { OpenHours } from './api';
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 const required = (data: FormData, name: string, message: string) => (text(data, name) ? undefined : message);
-
-function decimalError(value: string, decimals: number, min: number, max: number, message: string) {
-  const valid = new RegExp(`^-?\\d+(\\.\\d{1,${decimals}})?$`).test(value);
-  return valid && Number(value) >= min && Number(value) <= max ? undefined : message;
-}
 
 // ---------- Onboarding ----------
 

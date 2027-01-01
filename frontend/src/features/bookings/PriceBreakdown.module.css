@@ -1,0 +1,22 @@
+.price {
+  display: grid;
+}
+
+.price > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.price dd {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.price .total {
+  border-top-color: var(--color-control-border);
+  font-size: 1.25rem;
+  font-weight: 700;
+}

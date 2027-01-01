@@ -60,7 +60,7 @@ export default function Header() {
           <div className={styles.account}>
             {status === 'authenticated' && (
               <>
-                <NavLink to="/account/profile" className={styles.link}>
+                <NavLink to="/dashboard" className={styles.link}>
                   My account
                 </NavLink>
                 <LogoutButton />

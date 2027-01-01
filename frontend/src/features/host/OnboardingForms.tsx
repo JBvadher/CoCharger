@@ -17,7 +17,7 @@ import {
   type HostType,
   type Onboarding,
 } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import { BUSINESS_DOCUMENTS, IDENTITY_DOCUMENTS } from './labels';
 import { validateBankAccount, validateBusinessDetails, validateDocument, validateHostProfile } from './validation';
 

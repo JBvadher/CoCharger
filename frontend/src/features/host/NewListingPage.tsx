@@ -4,7 +4,7 @@ import { useApiData } from '../../api/useApiData';
 import LoadError from '../../components/LoadError';
 import { useUnsavedWarning } from '../../lib/unsavedChanges';
 import { getOnboarding } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import { LISTING_STEPS } from './labels';
 import { BasicsStep } from './ListingForms';
 

@@ -57,7 +57,7 @@ export const chargerPage = (items: object[], extra: object = {}) =>
 
 /**
  * Replaces fetch. Keys look like "GET /profile"; a handler without query also answers the same path
- * with one. Defaults: no session cookie, one profile, one charger.
+ * with one. Defaults: no session cookie, one profile, one charger, no vehicles and bookings.
  * Returns the calls made, in order.
  */
 export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
@@ -65,6 +65,8 @@ export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
   const all: Record<string, Handler> = {
     'POST /auth/refresh': () => apiError(401, 'UNAUTHENTICATED'),
     'GET /profile': () => json(200, profile),
+    'GET /vehicles': () => json(200, []),
+    'GET /bookings': () => json(200, { items: [], page: 0, size: 20, totalItems: 0, totalPages: 0 }),
     'GET /chargers': () => chargerPage([charger]),
     'GET /public/connector-types': () =>
       json(200, [

@@ -1,6 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router';
 import AddressesPage from '../features/account/AddressesPage';
 import ProfilePage from '../features/account/ProfilePage';
+import BookingPage from '../features/bookings/BookingPage';
+import BookingsPage from '../features/bookings/BookingsPage';
+import DashboardPage from '../features/bookings/DashboardPage';
 import ChangePasswordPage from '../features/auth/ChangePasswordPage';
 import LoginPage from '../features/auth/LoginPage';
 import RegisterPage from '../features/auth/RegisterPage';
@@ -15,7 +18,9 @@ import ContactPage from '../features/public/ContactPage';
 import FaqPage from '../features/public/FaqPage';
 import HomePage from '../features/public/HomePage';
 import HowItWorksPage from '../features/public/HowItWorksPage';
+import ChargerPage from '../features/search/ChargerPage';
 import FindChargersPage from '../features/search/FindChargersPage';
+import VehiclesPage from '../features/vehicles/VehiclesPage';
 import AccountLayout from './AccountLayout';
 import { RequireAuth, RequireRole } from './guards';
 import NotFoundPage from './NotFoundPage';
@@ -27,6 +32,7 @@ export default function AppRoutes() {
       <Route element={<PublicLayout />}>
         <Route path="/" element={<HomePage />} />
         <Route path="/chargers" element={<FindChargersPage />} />
+        <Route path="/chargers/:chargerId" element={<ChargerPage />} />
         <Route path="/become-a-host" element={<BecomeHostPage />} />
         <Route path="/how-it-works" element={<HowItWorksPage />} />
         <Route path="/about" element={<AboutPage />} />
@@ -39,6 +45,11 @@ export default function AppRoutes() {
 
       <Route element={<RequireAuth />}>
         <Route element={<AccountLayout />}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/bookings" element={<BookingsPage />} />
+          <Route path="/bookings/:reference" element={<BookingPage />} />
+          <Route path="/vehicles" element={<VehiclesPage />} />
+
           <Route path="/account" element={<Navigate to="/account/profile" replace />} />
           <Route path="/account/profile" element={<ProfilePage />} />
           <Route path="/account/addresses" element={<AddressesPage />} />

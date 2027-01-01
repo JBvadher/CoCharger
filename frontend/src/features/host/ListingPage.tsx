@@ -8,13 +8,13 @@ import { useUnsavedWarning } from '../../lib/unsavedChanges';
 import { getListing, type Listing } from './api';
 import ApprovalProgress from './ApprovalProgress';
 import AvailabilityStep from './AvailabilityStep';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import { LISTING_STATUS, LISTING_STEPS } from './labels';
 import ListingActions from './ListingActions';
 import { AmenitiesStep, BasicsStep, LocationStep, PriceStep, SpecificationsStep } from './ListingForms';
 import ListingOverview from './ListingOverview';
 import PhotosStep from './PhotosStep';
-import StatusBadge from './StatusBadge';
+import StatusBadge from '../../components/StatusBadge';
 import StepNav from './StepNav';
 
 /** One listing: its status, every step of the form, and the overview with the submission. */

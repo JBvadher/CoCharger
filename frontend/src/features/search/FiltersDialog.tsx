@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import Field from '../../components/Field';
 import Modal from '../../components/Modal';
+import { todayIn } from '../../lib/localTime';
 import type { Option } from './api';
-import { todayIn } from './availability';
 import styles from './FiltersDialog.module.css';
 import { formatDuration } from './labels';
 import { FILTERS, type Changes } from './searchParams';

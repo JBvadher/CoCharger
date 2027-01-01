@@ -1,0 +1,43 @@
+.pay {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: 12px;
+  background: var(--color-tint);
+}
+
+.pay h2 {
+  font-size: 1.5rem;
+}
+
+.timer {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.columns {
+  display: grid;
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.history {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.dialog {
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+@media (min-width: 64rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--space-6);
+  }
+}

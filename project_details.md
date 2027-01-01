@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has the public website (Prompt 15) and working registration, login, profile, addresses and password change (Prompt 16); Find chargers searches the real API with list, map, filters and preview (Prompt 17); there are no vehicle, host, booking or admin pages. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has the public website (Prompt 15) and working registration, login, profile, addresses and password change (Prompt 16); Find chargers searches the real API with list, map, filters and preview (Prompt 17); hosts have their pages (Prompt 18); drivers have the dashboard, vehicles, charger details, booking up to the started payment, booking history and cancellation (Prompt 19); there are no admin pages and no pages for hosts to see bookings. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -112,17 +112,20 @@ CoCharger/
 │   └── src/
 │       ├── main.tsx
 │       ├── app/ (App, routes, guards, PublicLayout, AccountLayout, Header, Footer, Logo, NotFoundPage)
-│       ├── components/ (PageHeader, Choices, Field, Form, LoadError, Modal, QuestionList)   # only parts used by several pages
+│       ├── components/ (PageHeader, Choices, Field, Form, LoadError, Modal, Pager, QuestionList, StatusBadge, Page.module.css)   # only parts used by several pages
 │       ├── features/
 │       │   ├── public/ (Home, BecomeHost, HowItWorks, About, Contact, Faq pages; EarningsExample, StepList, DayStrip, exampleDay.ts, faqs.ts)
-│       │   ├── search/ (FindChargersPage, ChargerCard, ChargerPhoto, ChargerMap, ChargerPreview, FiltersDialog,
+│       │   ├── search/ (FindChargersPage, ChargerPage, PhotoGallery, ChargerFacts, ChargerCard, ChargerPhoto, ChargerMap, ChargerPreview, FiltersDialog,
 │       │   │            api.ts, searchParams.ts, availability.ts, labels.ts)
+│       │   ├── bookings/ (DashboardPage, BookingsPage, BookingList, BookingPage, BookingSection, TimePicker, BookingSummary,
+│       │   │              PriceBreakdown, PaymentStep, CancelDialog, api.ts, labels.ts)
+│       │   ├── vehicles/ (VehiclesPage, VehicleForm, api.ts)
 │       │   ├── auth/ (LoginPage, RegisterPage, ChangePasswordPage, LogoutButton, validation.ts)
 │       │   ├── host/ (OnboardingPage, OnboardingForms, HostDashboardPage, ListingsPage, NewListingPage, ListingPage,
 │       │   │          ListingForms, PhotosStep, AvailabilityStep, ListingOverview, ListingActions, ApprovalProgress,
-│       │   │          StepNav, StatusBadge, HostPhoto, LocationMap, api.ts, labels.ts, validation.ts, preparePhoto.ts)
+│       │   │          StepNav, HostPhoto, LocationMap, api.ts, labels.ts, validation.ts, preparePhoto.ts)
 │       │   └── account/ (ProfilePage, AddressesPage, AddressForm, api.ts, validation.ts)
-│       ├── lib/ (formatMoney.ts, mapTiles.ts, unsavedChanges.ts)
+│       ├── lib/ (decimalError.ts, formatMoney.ts, localTime.ts, mapTiles.ts, unsavedChanges.ts)
 │       ├── api/ (http.ts, session.ts, client.ts, errors.ts, errorMessage.ts, useApiData.ts)
 │       ├── styles/ (tokens.css, global.css)
 │       └── test/ (setup.ts, mockApi.ts)
@@ -143,8 +146,9 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 
 | Path | Page | Access | API |
 |---|---|---|---|
-| `/login` | Log in, then the page that was asked for or the profile | Visitors (signed-in users go to the profile) | `POST /auth/login` |
+| `/login` | Log in, then the page that was asked for or the dashboard | Visitors (signed-in users go to the dashboard) | `POST /auth/login` |
 | `/register` | Create an account, then log in with it | Visitors | `POST /auth/register`, `POST /auth/login` |
+| `/dashboard`, `/bookings…`, `/vehicles` | Driver pages, see below | `RequireAuth` | `/bookings`, `/vehicles` |
 | `/account/profile` (`/account` redirects here) | Email and roles (read-only), name, city, mobile number | `RequireAuth` | `GET /profile`, `PUT /profile`, `PUT /profile/phone` |
 | `/account/addresses` | List, add, edit, delete home and billing addresses | `RequireAuth` | `/addresses` |
 | `/account/password` | Change password; other devices are logged out | `RequireAuth` | `POST /users/me/password` |
@@ -158,6 +162,25 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 - **Refresh** (`api/client.ts`): any `401` on a signed-in call refreshes once (parallel calls share it) and repeats the call, but never as a different user. A refused refresh ends the session; connection or server errors do not.
 - **Tabs and reloads:** a refresh token works once and reuse ends the session, so login, refresh and logout take a Web Lock shared by all tabs, and these requests use `keepalive` so a reload still receives the new cookie. Logging out tells the other tabs. Web Locks need HTTPS or localhost; on plain HTTP hosts only each single tab is ordered.
 - **Forms** (`components/Form.tsx`): field checks, one submission at a time, progress, success, and server field errors on the matching input (input names equal API field names). A corrected entry loses its error. A form with unsaved changes carries `data-dirty`; `lib/unsavedChanges.ts` uses it to ask before a step link or reload loses them.
+
+### Driver pages (frontend)
+
+| Path | Page | API |
+|---|---|---|
+| `/chargers/:id?date=&start=&minutes=` | Photo gallery, facts, calendar, start times, length, booking summary with price. Public; the price and booking need a login | `GET /chargers/{id}`, `/availability?days=31`, `GET /vehicles`, `POST /bookings/quote`, `POST /bookings` |
+| `/dashboard` | Unpaid bookings, missing phone, vehicle or email confirmation, next and past bookings, vehicles | `GET /profile`, `/vehicles`, `/bookings` |
+| `/bookings?show=past\|all&page=` | Upcoming (not ended, and not cancelled or expired), past (ended), all | `GET /bookings?period=&status=` |
+| `/bookings/:reference` | Status, payment, charger with address once confirmed, price, history, cancellation | `GET /bookings/{ref}`, `/payment`, `/payment/verify`, `/cancellation-preview`, `/cancel` |
+| `/vehicles` | List, add, edit, delete, choose the one used first | `/vehicles`, `GET /public/connector-types` |
+
+- **Availability** is read from the backend when the page opens and again after any refusal. Calendar and start times only offer what the API returned. The backend checks the choice for the quote and again under its lock when reserving.
+- **A refused time** (`SLOT_UNAVAILABLE`, `SLOT_BLOCKED`, `OUTSIDE_AVAILABILITY`, `TEMPORARILY_CLOSED`, `LEAD_TIME_TOO_SHORT`, `BEYOND_BOOKING_HORIZON`, `INVALID_DURATION`, `INVALID_TIME_STEP`): the message says nothing was booked or charged, the choice is dropped and fresh times are loaded.
+- **The choice is in the URL**, so it survives login, registration, adding a vehicle and Back.
+- **Price:** always the backend's quote and its price lines; the browser calculates nothing and sends no amount.
+- **Idempotency:** one key per choice, reused when a request is repeated after a lost answer; a changed choice gets a new key.
+- **Payment hold:** countdown to `payBefore`. At zero the page asks the server instead of trusting the device clock. A `PENDING_PAYMENT` booking without `payBefore` is shown as expired on its page (the backend job updates the status within 30 s; lists show the stored status until then).
+- **Payment** stops at the started payment. Only the simulated provider (`FAKE`) can be completed, with a clearly labelled test button; for any other provider the page says it cannot open it yet.
+- **Times** are shown in the charger's time zone.
 
 ### Host pages (frontend)
 
@@ -199,7 +222,7 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 - **Distance** needs a centre: the visitor's location, the map centre, or, for a typed place, the average approximate position of the chargers on the page found there. Options 1 to 50 km, default 10.
 - **Current location** is requested only after "Use my location", rounded to 3 decimals (about 100 m) before it is sent or put in the URL. Denied, unavailable, timed out or unsupported: a message with the other ways to search; results stay.
 - **Map** (`ChargerMap`, Leaflet, loaded only when shown): price markers for the current result page with the 500 m area each charger is in, maximum zoom 16, "Search this area" after the visitor moves the map. Beside the list from 60rem (can be hidden), instead of the list below that. Tiles from `VITE_MAP_TILE_URL`; if they fail, markers still work and a note is shown.
-- **Preview** (`ChargerPreview`): side panel with photos, facts and the free times of the next 7 days. No booking button yet.
+- **Preview** (`ChargerPreview`): side panel with photos, facts and the free times of the next 7 days. Its button leads to the charger's page.
 - Only approximate positions exist in the responses. Availability and prices shown are advisory; the backend checks them when booking.
 
 ### Configuration
@@ -415,6 +438,7 @@ Business endpoints: authentication, users, profile, addresses, host capability, 
 - Booking engine (Prompt 14, backend): quote, hold and booking in one locked transaction, idempotent creation, payment boundary (`PaymentGateway` with a simulated provider for dev/test and a disabled one otherwise), verified confirmation, driver and host cancellation with refunds from the booking's own policy, history and details, hold expiry job, refund retry job, status history. Settings come from `system_settings`; `PAYMENT_PROVIDER` is `fake` in dev/test, `none` elsewhere, and `fake` is refused in prod. Limitations: no real provider, webhooks or reconciliation; no check-in, completion, dispute or admin cancellation endpoints although the statuses exist; no earnings rows or notifications; failed or still-processing refunds need the payment prompt; suspending a user or charger does not cancel bookings; no rate limit on quotes.
 - Authentication and profile management (Prompt 16, frontend): registration, login, logout, session restore and refresh, protected and role-based routes, profile, mobile number, addresses and password change, connected to the existing APIs (see §3 Frontend session and account pages). Known limitations: no pages for the emailed verification and password reset links (`/verify-email`, `/reset-password`), no phone verification or profile photo, no admin pages.
 - Charger discovery page (Prompt 17, frontend + small API additions): live search by place, current location or map area, distance, filters (date, time, length, connector, AC/DC, power, price, rating, amenities), sorting, paging, map/list, preview; public listing photos and next free start in the API (see §3 Charger search page). Known limitations: no geocoding, so a place without listed chargers finds nothing and spelling must match the host's; markers only for the current page and not clustered; no booking, reviews list or vehicle filter.
+- Driver pages (Prompt 19, frontend): dashboard, vehicles, charger details with gallery, availability calendar and start times, booking summary with price lines, reservation with payment hold, started payment, upcoming, past and all bookings, booking details and cancellation with refund preview (see §3 Driver pages). Known limitations: no real payment checkout, no vehicle photos (no upload API), no reviews; a confirmed booking stays Confirmed after it ends because the backend has no completion job yet; status changes by others show after a reload.
 - Host pages (Prompt 18, frontend): becoming a host and verification with documents, bank account and agreement; dashboard; charger listing in seven steps with map pin, photos, price, weekly hours, blocked dates and temporary closure; submission, approval status, rejection reasons and resubmission; listing table with go live, pause, resume and archive (see §3 Host pages). Known limitations: no Host Agreement text to read, no email confirmation page (`/verify-email`), status changes show after a reload, no admin pages, no payout or earnings pages.
 - Public website (Prompt 15, frontend): responsive navigation and footer, landing, Find chargers shell, Become a host, How it works, About, Contact, FAQ, login and registration shells, not-found page (see §3 Public website). Replaces the scaffold home page that showed the backend health. Known limitations: no Terms or Privacy pages to link from registration.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

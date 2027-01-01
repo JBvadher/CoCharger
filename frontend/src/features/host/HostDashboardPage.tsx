@@ -4,9 +4,9 @@ import { useApiData } from '../../api/useApiData';
 import LoadError from '../../components/LoadError';
 import { getAllListings, getListing, getOnboarding, type ListingStatus } from './api';
 import styles from './HostDashboardPage.module.css';
-import shared from './host.module.css';
+import shared from '../../components/Page.module.css';
 import { HOST_STATUS } from './labels';
-import StatusBadge from './StatusBadge';
+import StatusBadge from '../../components/StatusBadge';
 
 async function load() {
   const [host, { items }] = await Promise.all([getOnboarding(), getAllListings()]);

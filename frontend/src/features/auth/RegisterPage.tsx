@@ -1,4 +1,4 @@
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { ApiError } from '../../api/errors';
 import { login, register, useSession, type Registration } from '../../api/session';
 import Field from '../../components/Field';
@@ -18,8 +18,10 @@ function readForm(data: FormData): Registration {
 export default function RegisterPage() {
   const session = useSession();
   const navigate = useNavigate();
+  // The page to go on with, such as the charger that was being booked.
+  const from = (useLocation().state as { from?: string } | null)?.from;
 
-  if (session.status === 'authenticated') return <Navigate to="/account/profile" replace />;
+  if (session.status === 'authenticated') return <Navigate to={from ?? '/dashboard'} replace />;
 
   async function handleSubmit(data: FormData) {
     const registration = readForm(data);
@@ -39,7 +41,7 @@ export default function RegisterPage() {
       await login(registration.email, registration.password);
     } catch {
       // The account exists now, so sending this form again could only fail.
-      await navigate('/login', { replace: true, state: { registered: true } });
+      await navigate('/login', { replace: true, state: { registered: true, from } });
     }
   }
 
@@ -85,7 +87,7 @@ export default function RegisterPage() {
         )}
       </Form>
       <p>
-        Already have an account? <Link to="/login">Log in</Link>
+        Already have an account? <Link to="/login" state={{ from }}>Log in</Link>
       </p>
     </div>
   );

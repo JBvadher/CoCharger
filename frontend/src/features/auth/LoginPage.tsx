@@ -13,10 +13,10 @@ const ENDED_TEXT: Record<SessionEnd, string> = {
 
 export default function LoginPage() {
   const session = useSession();
-  // Set by RequireAuth only, so it is always a page of this app.
+  // Set by this app's own links and guards only, so it is always a page of this app.
   const state = useLocation().state as { from?: string; registered?: boolean } | null;
 
-  if (session.status === 'authenticated') return <Navigate to={state?.from ?? '/account/profile'} replace />;
+  if (session.status === 'authenticated') return <Navigate to={state?.from ?? '/dashboard'} replace />;
 
   const ended = session.status === 'anonymous' ? session.ended : undefined;
   const notice = state?.registered
@@ -56,7 +56,7 @@ export default function LoginPage() {
         )}
       </Form>
       <p>
-        New to EVShare? <Link to="/register">Sign up</Link>
+        New to EVShare? <Link to="/register" state={{ from: state?.from }}>Sign up</Link>
       </p>
     </div>
   );

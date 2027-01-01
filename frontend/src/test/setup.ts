@@ -7,6 +7,7 @@ import { mockApi } from './mockApi';
 // jsdom has no scrolling.
 window.scrollTo = vi.fn();
 Element.prototype.scrollIntoView = vi.fn();
+Element.prototype.scrollTo = vi.fn();
 
 // jsdom has no media queries and no modal dialogs. Tests see a phone unless they stub matchMedia.
 window.matchMedia = (media) => Object.assign(new EventTarget(), { media, matches: false }) as MediaQueryList;

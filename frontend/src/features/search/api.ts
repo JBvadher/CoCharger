@@ -41,9 +41,22 @@ export interface ChargerDetail extends Omit<ChargerSummary, 'distanceKm' | 'cove
   photoIds: number[];
 }
 
+/** A free start time. It can be booked for any length up to the maximum, in 30-minute steps. */
+export interface Slot {
+  startAt: string;
+  localStart: string;
+  maxDurationMinutes: number;
+}
+
 export interface AvailabilityDay {
   date: string;
-  slots: { localStart: string; maxDurationMinutes: number }[];
+  slots: Slot[];
+}
+
+export interface Availability {
+  timeZone: string;
+  rules: { minDurationMinutes: number; advanceBookingDays: number };
+  days: AvailabilityDay[];
 }
 
 /** An entry of a reference list. */
@@ -73,8 +86,9 @@ export async function searchChargers(params: URLSearchParams): Promise<Page<Char
 
 export const getCharger = (id: string) => send<ChargerDetail>(`/chargers/${id}`);
 
-export const getAvailability = (id: string) =>
-  send<{ days: AvailabilityDay[] }>(`/chargers/${id}/availability?days=7`);
+/** Real free times as of now: open hours without bookings, unpaid holds and blocked times. At most 31 days. */
+export const getAvailability = (id: number, days: number, from?: string) =>
+  send<Availability>(`/chargers/${id}/availability?days=${days}${from ? `&from=${from}` : ''}`);
 
 export const listConnectorTypes = () => send<ConnectorType[]>('/public/connector-types');
 

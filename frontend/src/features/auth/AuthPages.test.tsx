@@ -70,11 +70,11 @@ describe('login', () => {
 });
 
 describe('registration', () => {
-  it('creates the account, logs in and opens the profile', async () => {
+  it('creates the account, logs in and opens the dashboard', async () => {
     const calls = mockApi({ 'POST /auth/register': () => json(201, {}), 'POST /auth/login': () => tokens() });
     const user = renderAt('/register');
     await fillRegistration(user);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Profile' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Hello, Asha' })).toBeInTheDocument();
     expect(calls.find((c) => c.key === 'POST /auth/register')?.body).toEqual({
       fullName: 'Asha Rao',
       email: 'asha@example.com',

@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 18)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 19)_
 
 ## Current phase
 
-**Host pages (Prompt 18): complete.** A driver can become a host, get verified, create a charger listing, submit it for approval, see why it was rejected, resubmit it and manage it once approved. Booking has no pages yet. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
+**Driver pages (Prompt 19): complete.** A driver can manage vehicles, open a charger, choose a real free time, see the backend's price, reserve it, start the payment, follow bookings and cancel them. Hosts have their pages (Prompt 18). The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
 
 ## Completed prompts
 
@@ -360,6 +360,36 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 19 – Frontend driver experience (2027-01-01)
+
+**Scope:** driver dashboard, vehicle management, charger details page, image gallery, availability calendar, time-slot selector, booking summary, price breakdown, upcoming, past and all bookings, booking details, cancellation; connected to the existing APIs, up to payment initiation.
+
+**Decisions**
+- The booking happens on the charger's own page (`/chargers/{id}`), open to visitors; the price and the reservation need a login, and the choice survives it.
+- Login and registration now lead to `/dashboard` instead of the profile.
+- "Upcoming" leaves out cancelled and expired bookings; "All" has them.
+- The simulated provider gets a labelled "Complete the test payment" button, so confirmed bookings and refunds can be tried in development. No real checkout was added.
+
+**Files created:** `frontend/src/features/bookings/` (`api.ts`, `labels.ts`, `DashboardPage`, `BookingsPage`, `BookingList`, `BookingPage`, `BookingSection`, `TimePicker`, `BookingSummary`, `PriceBreakdown`, `PaymentStep`, `CancelDialog`, styles, `BookingPages.test.tsx`); `features/vehicles/` (`api.ts`, `VehiclesPage`, `VehicleForm`, `VehiclesPage.test.tsx`); `features/search/` `ChargerPage`, `PhotoGallery`, `ChargerFacts`; `components/Pager`; `lib/` `localTime.ts`, `decimalError.ts`.
+
+**Files modified:** `src/app/` `routes.tsx`, `AccountLayout`, `Header`; `features/auth/` `LoginPage`, `RegisterPage`, `AuthPages.test.tsx`; `features/search/` `api.ts`, `availability.ts`, `ChargerPreview`, `FiltersDialog`, `FindChargersPage`; `features/host/` (imports of the moved files, `ListingsPage` uses `Pager`); `src/test/` `mockApi.ts`, `setup.ts`; `README.md`, `project_details.md`, `PROJECT_STATUS.md`. **Moved to `components/`:** `StatusBadge`, `host.module.css` (now `Page.module.css`).
+
+**Dependencies added:** none. **APIs:** none added or changed. **Database changes:** none.
+
+**Tests executed (actual results)**
+- `npm test`: **115/115** passed (10 files; 19 new). `npm run build` passed (includes the type check): first load 130.0 KB JS gzipped.
+- Chromium against the real backend (dev profile, MySQL 8.4): search, preview, details, gallery, day, start and length as a visitor, login with the choice kept, price, another driver taking the time first (message, fresh times), reservation, started payment (order stored in the database), test payment, address shown, cancellation with 100% refund, hold ended before paying, all lists, vehicles added, changed, set first and deleted, duplicate number plate refused.
+- No horizontal overflow at 320, 768 and 1024 px on the charger, booking, dashboard, bookings and vehicle form pages.
+- Backend not changed; its tests were not re-run.
+
+**Known limitations**
+- No real payment checkout; with another provider than the simulated one the page says so.
+- The backend has no completion job, so a booking that has ended stays "Confirmed" in the past list.
+- Lists can show "Waiting for payment" for up to 30 seconds after the hold ended (backend job interval); the booking's page shows it as expired at once.
+- An account with an unconfirmed email cannot book, and there is still no `/verify-email` page.
+- No vehicle photos (no upload API). Changes made by others appear after a reload.
+- Checked in Chromium on Linux only.
+
 ### Prompt 18 – Frontend host experience (2027-01-01)
 
 **Scope:** host onboarding, dashboard, listing form and editing, photos, specifications, amenities, price, availability, submission, approval status, rejection reasons and resubmission, listing table. No payment or payout screens.
@@ -700,7 +730,7 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend: pages for email verification and password reset links; vehicles, booking and admin pages are not built yet.
+- Frontend: pages for email verification and password reset links; admin pages and the hosts' booking pages are not built yet.
 - The Host Agreement text is needed before hosts can sign up in production.
 - Terms of Service and Privacy Policy texts and pages are needed before registration opens.
 - `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
@@ -709,13 +739,13 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 ## Next prompt
 
-The payment integration is the next backend prompt. The frontend booking flow works with the simulated provider, so it can run before or after it.
+The payment integration is next: the driver pages stop at the started payment.
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
 
-Next frontend prompt:
+Next frontend prompt, after the payment integration:
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5), docs/business-rules.md (BR-BOOK, BR-CANC) and docs/architecture.md (§7). Implement the frontend booking flow using the existing APIs: vehicle management pages (`/vehicles`), booking from the charger preview (date, start and length from the real free times, vehicle and connector), price quote, hold with countdown, payment step with the simulated provider in development, My bookings with details, cancellation preview and cancellation. Handle expired holds, conflicts and unavailable payments. Add tests, check against the dev backend, update the docs and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5) and docs/architecture.md (§8). Connect the payment step of the booking page (`PaymentStep.tsx`) to Razorpay Checkout in test mode: open the checkout with the values of `POST /bookings/{reference}/payment`, send its signed result to `/payment/verify`, and follow the booking until the backend confirms it. Handle a closed checkout, failed payments and holds that end meanwhile. Add tests, check against the dev backend, update the docs and commit.
 
 Small follow-up that can run at any time:
 

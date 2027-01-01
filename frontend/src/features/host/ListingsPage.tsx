@@ -3,14 +3,15 @@ import { Link, useSearchParams } from 'react-router';
 import { errorMessage } from '../../api/errorMessage';
 import { useApiData } from '../../api/useApiData';
 import LoadError from '../../components/LoadError';
+import Pager from '../../components/Pager';
 import { formatMoney } from '../../lib/formatMoney';
 import { getListings, LISTING_STATUSES } from './api';
 import HostPhoto from './HostPhoto';
-import shared from './host.module.css';
+import shared from '../../components/Page.module.css';
 import { LISTING_STATUS } from './labels';
 import ListingActions from './ListingActions';
 import styles from './ListingsPage.module.css';
-import StatusBadge from './StatusBadge';
+import StatusBadge from '../../components/StatusBadge';
 
 const PAGE_SIZE = 10;
 
@@ -126,29 +127,7 @@ export default function ListingsPage() {
           </tbody>
         </table>
       )}
-      {data && data.totalPages > 1 && (
-        <nav aria-label="Pages" className={shared.actions}>
-          <button
-            type="button"
-            className="button button-outline"
-            disabled={page <= 1}
-            onClick={() => show(status, page - 1)}
-          >
-            Previous
-          </button>
-          <span>
-            Page {page} of {data.totalPages}
-          </span>
-          <button
-            type="button"
-            className="button button-outline"
-            disabled={page >= data.totalPages}
-            onClick={() => show(status, page + 1)}
-          >
-            Next
-          </button>
-        </nav>
-      )}
+      {data && <Pager page={page} totalPages={data.totalPages} onShow={(next) => show(status, next)} />}
     </>
   );
 }

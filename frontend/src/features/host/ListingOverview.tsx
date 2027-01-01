@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { errorMessage } from '../../api/errorMessage';
 import { formatMoney } from '../../lib/formatMoney';
 import { changeListing, type Listing } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 import HostPhoto from './HostPhoto';
 import { PARKING_TYPES, PROPERTY_TYPES } from './labels';
 import overview from './ListingOverview.module.css';

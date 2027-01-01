@@ -365,6 +365,7 @@ export default function FindChargersPage() {
           key={charger}
           id={charger}
           connectorName={connectorName}
+          date={params.get('availableDate')}
           onClose={() => update({ charger: null }, { replace: true })}
         />
       )}

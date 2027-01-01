@@ -1,0 +1,48 @@
+.page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+  padding-block: var(--space-4) var(--space-section);
+}
+
+.page h2 {
+  font-size: 1.75rem;
+}
+
+.top {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.intro {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.intro h1 {
+  font-size: var(--font-size-h2);
+  overflow-wrap: anywhere;
+}
+
+/* Text written by hosts: keep their line breaks, never overflow. */
+.userText {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.about {
+  max-width: 44rem;
+}
+
+@media (min-width: 60rem) {
+  .page {
+    padding-top: var(--space-5);
+  }
+
+  .top {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    gap: var(--space-6);
+  }
+}

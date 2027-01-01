@@ -1,32 +1,34 @@
 import { useCallback } from 'react';
+import { Link } from 'react-router';
 import { ApiError } from '../../api/errors';
 import { errorMessage } from '../../api/errorMessage';
 import { useApiData } from '../../api/useApiData';
 import LoadError from '../../components/LoadError';
 import Modal from '../../components/Modal';
-import { formatMoney } from '../../lib/formatMoney';
+import { formatDay } from '../../lib/localTime';
 import { getAvailability, getCharger, type ChargerDetail } from './api';
-import { formatDay, freePeriods } from './availability';
+import { freePeriods } from './availability';
+import { ChargerFacts, ChargerKeyFacts } from './ChargerFacts';
+import facts from './ChargerFacts.module.css';
 import ChargerPhoto from './ChargerPhoto';
 import styles from './ChargerPreview.module.css';
-import { formatDuration, ratingLabel } from './labels';
-
-const PARKING = { DRIVEWAY: 'Driveway', GARAGE: 'Garage', STREET: 'Street', CAR_PARK: 'Car park' };
 
 interface Props {
   id: string;
   connectorName: (code: string) => string;
+  /** The searched date, kept for booking. */
+  date: string | null;
   onClose: () => void;
 }
 
-export default function ChargerPreview({ id, connectorName, onClose }: Props) {
+export default function ChargerPreview({ id, connectorName, date, onClose }: Props) {
   const { data: charger, error, reload } = useApiData(useCallback(() => getCharger(id), [id]));
 
   return (
     <Modal title={charger?.name ?? 'Charger'} onClose={onClose}>
       <div className={styles.body}>
         {charger ? (
-          <Details charger={charger} connectorName={connectorName} />
+          <Details charger={charger} connectorName={connectorName} date={date} />
         ) : error instanceof ApiError && error.status === 404 ? (
           <p>This charger is no longer listed. Close this panel to see other chargers.</p>
         ) : error ? (
@@ -39,24 +41,7 @@ export default function ChargerPreview({ id, connectorName, onClose }: Props) {
   );
 }
 
-function Details({ charger, connectorName }: { charger: ChargerDetail; connectorName: Props['connectorName'] }) {
-  const { pricing, bookingRules } = charger;
-  const facts: [string, string | undefined][] = [
-    ['Power', `${charger.powerKw} kW ${charger.chargerType}`],
-    ['Connector', charger.connectorTypes.map(connectorName).join(', ')],
-    ['Cable', charger.tetheredCable ? 'Attached to the charger' : 'Bring your own'],
-    ['Charging points', String(charger.numberOfConnectors)],
-    ['Charger model', [charger.manufacturer, charger.model].filter(Boolean).join(' ')],
-    ['Parking', [PARKING[charger.parkingType], charger.parkingDetails].filter(Boolean).join('. ')],
-    [
-      'Booking length',
-      `${formatDuration(bookingRules.minDurationMinutes)} to ${formatDuration(bookingRules.maxDurationMinutes)}`,
-    ],
-    ['Amenities', charger.amenities.map(({ name }) => name).join(', ')],
-    ['House rules', charger.houseRules],
-    ['Host', `${charger.host.displayName}, member since ${charger.host.memberSince.slice(0, 4)}`],
-  ];
-
+function Details({ charger, connectorName, date }: { charger: ChargerDetail } & Pick<Props, 'connectorName' | 'date'>) {
   return (
     <>
       {charger.photoIds.length > 1 ? (
@@ -75,51 +60,31 @@ function Details({ charger, connectorName }: { charger: ChargerDetail; connector
         <ChargerPhoto chargerId={charger.id} photoId={charger.photoIds[0]} alt={charger.name} />
       )}
 
-      <div>
-        <p className={styles.price}>
-          <strong>{formatMoney(pricing.hourlyRate, pricing.currency)}</strong> per hour
-          {pricing.minimumPrice !== undefined &&
-            `, at least ${formatMoney(pricing.minimumPrice, pricing.currency)} per booking`}
-        </p>
-        <p>{ratingLabel(charger)}</p>
-        <p className="muted">
-          {[charger.area, charger.city].filter(Boolean).join(', ')}. The map shows an approximate area; the exact
-          address is shared after a confirmed booking.
-        </p>
-      </div>
+      <ChargerKeyFacts charger={charger} />
+      <Link to={`/chargers/${charger.id}${date ? `?date=${date}` : ''}`} className="button">
+        Choose a time and book
+      </Link>
 
       {charger.description && <p className={styles.userText}>{charger.description}</p>}
 
-      <FreeTimes id={String(charger.id)} />
+      <FreeTimes id={charger.id} />
 
       <section>
         <h3>About this charger</h3>
-        <dl className={styles.facts}>
-          {facts.map(
-            ([term, value]) =>
-              value && (
-                <div key={term}>
-                  <dt>{term}</dt>
-                  <dd className={styles.userText}>{value}</dd>
-                </div>
-              ),
-          )}
-        </dl>
+        <ChargerFacts charger={charger} connectorName={connectorName} />
       </section>
-
-      <p className="notice">Booking on this site is not open yet. You can already compare chargers and free times.</p>
     </>
   );
 }
 
-function FreeTimes({ id }: { id: string }) {
-  const { data, error, reload } = useApiData(useCallback(() => getAvailability(id), [id]));
+function FreeTimes({ id }: { id: number }) {
+  const { data, error, reload } = useApiData(useCallback(() => getAvailability(id, 7), [id]));
 
   return (
     <section>
       <h3>Free times this week</h3>
       {data ? (
-        <dl className={styles.facts}>
+        <dl className={facts.facts}>
           {data.days.map((day) => (
             <div key={day.date}>
               <dt>{formatDay(day.date)}</dt>

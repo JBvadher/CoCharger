@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorMessage } from '../../api/errorMessage';
 import { changeListing, type Listing, type ListingStatus } from './api';
-import styles from './host.module.css';
+import styles from '../../components/Page.module.css';
 
 type Action = 'resume' | 'pause' | 'archive';
 

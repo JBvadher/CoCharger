@@ -1,0 +1,64 @@
+.section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.columns {
+  display: grid;
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.choices {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Keeps clear of the sticky page header when it gets the focus. */
+.refused {
+  scroll-margin-top: 6rem;
+}
+
+.paging {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.summary {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.summary h3,
+.when {
+  overflow-wrap: anywhere;
+}
+
+.when {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.quote {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (min-width: 60rem) {
+  .columns {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    gap: var(--space-6);
+  }
+
+  .summary {
+    position: sticky;
+    top: 5.5rem; /* below the sticky page header */
+  }
+}

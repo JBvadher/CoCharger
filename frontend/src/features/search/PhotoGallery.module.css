@@ -1,0 +1,93 @@
+.gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.track {
+  display: flex;
+  overflow-x: auto;
+  padding: 0;
+  border-radius: 12px;
+  list-style: none;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.track li {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* The padding leaves room for the outline of the current picture. */
+.thumbs {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.thumbs button {
+  display: block;
+  width: 4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.thumbs button > * {
+  border-radius: 6px;
+}
+
+.thumbs button[aria-current='true'] {
+  outline: 3px solid var(--color-green);
+  outline-offset: 1px;
+}
+
+.thumbs span {
+  display: none;
+}
+
+.step {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  padding-block: 4px;
+}
+
+.step button {
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1.5px solid var(--color-green);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-green);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.step button:disabled {
+  border-color: var(--color-border);
+  color: var(--color-border);
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    scroll-behavior: auto;
+  }
+}

@@ -21,7 +21,7 @@ import {
   type OpenHours,
 } from './api';
 import styles from './AvailabilityStep.module.css';
-import shared from './host.module.css';
+import shared from '../../components/Page.module.css';
 import { dayName, formatLocal } from './labels';
 import { validateHours } from './validation';
 
