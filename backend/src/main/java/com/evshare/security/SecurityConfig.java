@@ -22,7 +22,7 @@ import org.springframework.security.web.SecurityFilterChain;
  *   <li>Authentication: {@code Authorization: Bearer <JWT>} verified by the OAuth2 resource
  *       server support; the JWT is then checked against the database (status, token version,
  *       session) by the auth module's converter, which also loads the roles.</li>
- *   <li>Coarse URL rules (layer 1): auth endpoints and charger discovery GETs public, {@code /admin/**} ADMIN,
+ *   <li>Coarse URL rules (layer 1): auth endpoints, charger discovery GETs and signed webhooks public, {@code /admin/**} ADMIN,
  *       {@code /host/**} HOST, everything else authenticated. Finer rules use
  *       {@code @PreAuthorize} and service checks.</li>
  *   <li>CSRF: no cookie authenticates API calls, so Spring's CSRF token is disabled. The only
@@ -46,6 +46,9 @@ public class SecurityConfig {
             "/api/v1/chargers", "/api/v1/chargers/*", "/api/v1/chargers/*/availability",
             "/api/v1/chargers/*/photos/*"};
 
+    /** Called by the payment provider; each request is authenticated by the signature over its body. */
+    static final String WEBHOOKS = "/api/v1/webhooks/*";
+
     /** Auth endpoints that need no access token (they use credentials, a cookie or an emailed token). */
     static final String[] PUBLIC_AUTH_POSTS = {
             "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
@@ -68,6 +71,7 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, PUBLIC_DISCOVERY_GETS).permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_POSTS).permitAll()
+                        .requestMatchers(HttpMethod.POST, WEBHOOKS).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/host/**").hasRole("HOST")
                         .anyRequest().authenticated())

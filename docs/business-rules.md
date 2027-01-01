@@ -89,7 +89,7 @@ Intervals are `[start, end)`: a booking ending at 11:00 and one starting at 11:0
 | BR-PAY-03 | The Driver pays exactly the booking total. No Driver service fee in MVP. Amounts are tax-inclusive (see open question Q4). |
 | BR-PAY-04 | Prices are calculated only by the backend. Any amount sent by the client is ignored. |
 | BR-PAY-05 | A booking becomes `CONFIRMED` only after the backend verifies the provider's payment signature/status via server-side API call or a signature-verified webhook. Amount and currency in the provider response must equal the booking total; otherwise the payment is flagged for Admin and the booking is not confirmed. |
-| BR-PAY-06 | Webhooks are idempotent: each provider event id is stored; duplicates are acknowledged and ignored. Out-of-order events must not move a booking backwards. |
+| BR-PAY-06 | Webhooks are idempotent: each provider event id is stored; duplicates are acknowledged and ignored. Out-of-order events must not move a booking backwards. A failed attempt never undoes a captured payment; the same order can be paid again after a failed attempt. |
 | BR-PAY-07 | Payment success received for an `EXPIRED` or cancelled booking: if the slot is still free and the booking was only `EXPIRED`, confirm it; otherwise issue an automatic full refund and notify the Driver. |
 | BR-PAY-08 | Platform currency is a single ISO 4217 code from configuration (default `INR`). |
 
@@ -136,9 +136,9 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 |---|---|
 | BR-EARN-01 | gross = amount paid; commission = round(gross × commissionRate / 100, 2, HALF_UP); net = gross − commission. Commission rate default 12.00% (setting, snapshotted). |
 | BR-EARN-02 | Earnings entries are created only from verified `PAYMENT` transactions and adjusted only from verified `REFUND` transactions. Never from client data or unverified redirects. |
-| BR-EARN-03 | Entry is `PENDING` until the booking is `COMPLETED` (including no-shows); becomes `AVAILABLE` 7 days later (setting: hold period) if no open issue exists. |
+| BR-EARN-03 | Entry is `PENDING` until the booking is `COMPLETED` (including no-shows); becomes `AVAILABLE` 7 days later (setting: hold period) if no open issue exists. For a cancelled booking where the Driver did not get everything back, the hold period starts at the booked end time. |
 | BR-EARN-04 | An open issue freezes the entry; on resolution with a refund the entry is recalculated per BR-REF-04 (`ADJUSTED`), or `REVERSED` if fully refunded. |
-| BR-EARN-05 | Payout is recorded by Admin for `AVAILABLE` entries only, with external reference and date; entries become `PAID_OUT` and are immutable. Refunds after payout create a negative adjustment entry deducted from the next payout. |
+| BR-EARN-05 | Payout is recorded by Admin for `AVAILABLE` entries only, with external reference and date; entries become `PAID_OUT` and are immutable. Refunds after payout create a negative adjustment entry deducted from the next payout. Implemented as: a full refund before the payout makes the entry `REVERSED`; every other refund adds a negative entry. The adjustment is made only when the provider has completed the refund. The recorded amount must equal the sum of the chosen entries, and an admin cannot record a payout to themselves. |
 | BR-EARN-06 | Host totals shown in the dashboard are computed from entries; they are never edited directly. |
 
 ## 11. Admin (BR-ADM)
@@ -171,7 +171,7 @@ Default Driver policy (all thresholds and percentages are settings, snapshotted 
 | E14 | Booking across midnight / two availability windows. | Allowed if windows are continuous (BR-AVL-02). |
 | E15 | Booking across a DST change. | Duration computed in real elapsed minutes from UTC instants; price uses actual minutes (BR-AVL-06). |
 | E16 | Driver cancels exactly 24 h before start. | 100% refund (threshold inclusive: "≥ 24 h"). Time measured server-side in UTC. |
-| E17 | Refund fails at the provider. | Refund stays `FAILED`; booking remains cancelled; Admin can retry with the same idempotency key. |
+| E17 | Refund fails at the provider. | Refund stays `FAILED`; booking remains cancelled; Admin can retry it: a new refund row with its own idempotency key that points to the failed one (the provider would answer the old key with the old failure). A refund whose outcome is unknown is sent again with the same key. |
 | E18 | Admin requests a refund greater than remaining refundable amount. | Rejected (BR-REF-02). |
 | E19 | Charger not working on arrival. | Driver checks in and reports an issue; Admin resolves (typically full refund); earnings frozen meanwhile. |
 | E20 | Driver never checks in. | `COMPLETED` without check-in (no-show) at booking end; no refund; Host earns. Driver may report an issue within 48 h if the reason was the Host's fault. |

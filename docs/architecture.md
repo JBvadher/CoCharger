@@ -273,7 +273,7 @@ flowchart TD
     booking --> charger
     booking --> user
     booking --> payment
-    payment --> earnings
+    earnings --> payment
     booking --> earnings
     review --> booking
     admin --> booking
@@ -609,7 +609,14 @@ stateDiagram-v2
 | `WebhookController` `/api/v1/webhooks/{provider}` | Reads the **raw body**, verifies signature, stores `webhook_events` (unique event id) and processes in the same transaction; returns 2xx for duplicates. |
 | `RefundService` | Calculates refund per snapshotted policy (BR-REF-01), enforces refund cap (BR-REF-02), creates `REFUND` transaction `PENDING` with idempotency key, calls provider after commit, updates status only from verified responses/webhooks. |
 
-**Built in Prompt 14 (boundary only):** `PaymentGateway`, `FakePaymentGateway`, `DisabledPaymentGateway` (`PAYMENT_PROVIDER=none`), `PaymentLedger` with the `payments` and `refunds` tables, and the booking side (`BookingPayments`, `BookingRefunds`). `RazorpayGateway`, webhooks, `webhook_events`, reconciliation and earnings rows belong to the payment prompts.
+**Built in Prompt 14 (boundary only):** `PaymentGateway`, `FakePaymentGateway`, `DisabledPaymentGateway` (`PAYMENT_PROVIDER=none`), `PaymentLedger` with the `payments` and `refunds` tables, and the booking side (`BookingPayments`, `BookingRefunds`).
+
+**Built in Prompt 20:** `RazorpayGateway` (JDK `HttpClient`, no SDK), `PaymentWebhooks` + `PaymentWebhookController`, `LedgerJournal`, `PaymentReconciliation`, `HostEarnings`, `HostPayouts`. Names that differ from the table above: `PaymentService` is `PaymentLedger` + `BookingPayments`, `RefundService` is `BookingRefunds`, `webhook_events` is `payment_webhook_events`.
+
+- **One way to confirm:** checkout signature plus server-side fetch, signed webhook, and reconciliation fetch all end in `BookingPayments.apply`. Nothing else confirms a booking.
+- **Ledger (double entry, append-only):** accounts `PROVIDER_CLEARING` (money at the provider), `HOST_PAYABLE` (owed to a host), `PLATFORM_COMMISSION`, `DRIVER_REFUNDABLE` (captured money that must go back), `PLATFORM_BANK` (paid out by the platform). A payment, a refund and a payout are each booked once, in the transaction that records them. Corrections are new transactions. Append-only is a code rule, not a database trigger.
+- **Not in the ledger yet:** provider fees and the provider's settlements to the platform's bank.
+- **Dependencies:** `earnings` uses `payment` (`LedgerJournal`), `payment` does not know `earnings`.
 
 ### 8.3 Confirmation rules
 
@@ -729,10 +736,10 @@ Spring `@Scheduled` in the backend process (no external scheduler). Every job is
 |---|---|---|---|
 | `BookingJobs.expireHolds` (**implemented**) | 30 s | `PENDING_PAYMENT` whose unreleased hold has `expires_at <= now` → `EXPIRED` (hold released with reason `EXPIRED`) | FR-BOOK-04 |
 | `BookingJobs.retryUnsentRefunds` (**implemented**) | 1 min | Refunds recorded but not yet sent are sent again with the same idempotency key | BR-REF-03 |
-| `NoShowJob` | 5 min | `CONFIRMED` with `end_at <= now` → `COMPLETED` without check-in; earnings stay `PENDING` → hold period starts | FR-SESS-05 |
+| `BookingJobs.completeEnded` (**implemented**) | 5 min | `CONFIRMED` with `end_at <= now` → `COMPLETED` (there is no check-in yet); the hold period of the earnings starts | FR-SESS-05 |
 | `AutoCompleteJob` | 5 min | `IN_PROGRESS` with `end_at + 60 min <= now` → `COMPLETED` | FR-SESS-04 |
-| `EarningsReleaseJob` | 1 h | `PENDING` entries past hold period with no open issue → `AVAILABLE` | BR-EARN-03 |
-| `PaymentReconciliationJob` | 15 min | Query provider for stale `PENDING_PAYMENT` orders and `PENDING` refunds | §8.3 |
+| `HostEarnings` release job (**implemented**) | 1 h | `PENDING` entries past hold period with no open issue → `AVAILABLE` | BR-EARN-03 |
+| `PaymentReconciliation` (**implemented**) | 15 min | Ask the provider about unpaid orders and unfinished refunds, compare captured and refunded amounts, check that payments, refunds, earnings, payouts and ledger agree; differences become `reconciliation_issues` for an admin | §8.3 |
 | `NotificationSenderJob` | 30 s | Send outbox emails | §10 |
 | `TokenCleanupJob` | daily | Delete expired refresh / verification / reset tokens | – |
 | `OrphanFileCleanupJob` | weekly | Delete photo files without DB rows | §9 |
@@ -766,9 +773,9 @@ Single instance in the MVP, so no distributed job lock. If a second instance is 
 | `HOST_AGREEMENT_VERSION` | backend | `2026-12-01` | no |
 | `PLATFORM_CURRENCY` | backend | `INR` | no |
 | `DEFAULT_TIME_ZONE` | backend | `Asia/Kolkata` | no |
-| `PAYMENT_PROVIDER` | backend | `fake` (dev default), `none` (default elsewhere), `razorpay` (planned) | no |
-| `PAYMENT_KEY_ID` / `PAYMENT_KEY_SECRET` | backend | – | secret yes |
-| `PAYMENT_WEBHOOK_SECRET` | backend | – | yes |
+| `PAYMENT_PROVIDER` | backend | `fake` (dev default), `none` (default elsewhere), `razorpay` | no |
+| `PAYMENT_KEY_ID` / `PAYMENT_KEY_SECRET` | backend, required with `razorpay`; `rzp_live_` only in prod | – | secret yes |
+| `PAYMENT_WEBHOOK_SECRET` | backend, required with `razorpay`, ≥ 16 characters | – | yes |
 | `MAIL_ENABLED` | backend | `false` | no |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `MAIL_FROM` | backend | – | password yes |
 | `STORAGE_DIR` | backend | `./data/uploads` | no |

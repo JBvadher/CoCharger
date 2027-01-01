@@ -1,5 +1,7 @@
 package com.evshare.payment;
 
+import com.evshare.common.error.ApiException;
+import com.evshare.common.error.ErrorCode;
 import com.evshare.payment.PaymentGateway.RefundResult;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -52,35 +54,78 @@ public class PaymentLedger {
         return refunds.findByBookingId(bookingId);
     }
 
-    /** Adds a PENDING refund; all refunds together may not exceed the payment (BR-REF-02). */
+    /** Adds a PENDING refund; all refunds together may not exceed the captured money (BR-REF-02). */
     @Transactional(propagation = Propagation.MANDATORY)
     public Refund requestRefund(Payment payment, BigDecimal amount, BigDecimal percent, RefundReason reason,
-                                Long requestedByUserId, Instant now) {
+                                String note, Long requestedByUserId, Instant now) {
+        return addRefund(payment, amount, percent, reason, note, null, requestedByUserId, now);
+    }
+
+    /**
+     * Replaces a FAILED refund by a new one. The provider has confirmed that the failed one moved no
+     * money, and repeating its key would only repeat its failure, so the new refund has its own key.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Refund retryRefund(Payment payment, Refund failed, String note, long adminId, Instant now) {
+        boolean retried = refunds.findByPaymentId(payment.getId()).stream()
+                .anyMatch(r -> failed.getId().equals(r.getRetryOfRefundId()));
+        if (failed.getStatus() != RefundStatus.FAILED || retried) {
+            throw new ApiException(ErrorCode.REFUND_NOT_POSSIBLE, "Only a failed refund can be retried, once.");
+        }
+        return addRefund(payment, failed.getAmount(), failed.getRefundPercent(), failed.getReasonCode(), note,
+                failed.getId(), adminId, now);
+    }
+
+    private Refund addRefund(Payment payment, BigDecimal amount, BigDecimal percent, RefundReason reason, String note,
+                             Long retryOf, Long requestedByUserId, Instant now) {
         BigDecimal total = refunds.findByPaymentId(payment.getId()).stream()
                 .filter(r -> r.getStatus() != RefundStatus.FAILED).map(Refund::getAmount).reduce(amount, BigDecimal::add);
-        if (payment.getStatus() != PaymentStatus.SUCCEEDED || total.compareTo(payment.getAmount()) > 0) {
+        if (!payment.isCaptured() || total.compareTo(payment.getCapturedAmount()) > 0) {
             throw new IllegalStateException("Refund exceeds the captured amount of payment " + payment.getId());
         }
-        return refunds.saveAndFlush(new Refund(payment, amount, percent, reason, requestedByUserId,
-                "refund-" + UUID.randomUUID(), now));
+        return refunds.saveAndFlush(new Refund(payment, amount, percent, reason, note, retryOf, requestedByUserId,
+                UUID.randomUUID().toString(), now));
+    }
+
+    /** By EVShare's own key, or by the provider's id. */
+    @Transactional(readOnly = true)
+    public Optional<Refund> findRefund(String provider, String idempotencyKey, String providerRefundId) {
+        Optional<Refund> byKey = idempotencyKey == null ? Optional.empty()
+                : refunds.findByIdempotencyKey(idempotencyKey);
+        return byKey.isPresent() || providerRefundId == null ? byKey
+                : refunds.findByProviderRefund(provider, providerRefundId);
     }
 
     @Transactional(readOnly = true)
-    public List<Long> findUnsentRefunds(Instant before, int limit) {
-        return refunds.findUnsent(before, Limit.of(limit));
+    public Optional<Payment> findPayment(long paymentId) {
+        return payments.findById(paymentId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Long> findUnsentRefunds(String provider, Instant before, int limit) {
+        return refunds.findUnsent(provider, before, Limit.of(limit));
     }
 
     @Transactional(readOnly = true)
     public RefundOrder refundOrder(long refundId) {
-        Refund refund = refunds.findById(refundId).orElseThrow();
+        Refund refund = refunds.findById(refundId).orElseThrow(
+                () -> new ApiException(ErrorCode.NOT_FOUND, "Refund not found."));
         return new RefundOrder(refund, payments.findById(refund.getPaymentId()).orElseThrow());
     }
 
+    /** @return true if the refund succeeded just now, so that it is booked exactly once */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void recordRefundResult(long refundId, RefundResult result, Instant now) {
+    public boolean recordRefundResult(long refundId, RefundResult result, Instant now) {
         Refund refund = refunds.findById(refundId).orElseThrow();
-        refund.record(result, now);
+        boolean succeeded = refund.record(result, now);
         refunds.saveAndFlush(refund);
+        return succeeded;
+    }
+
+    /** Reconciliation compares this payment with the provider again. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void expectRecheck(long paymentId) {
+        payments.clearReconciled(paymentId);
     }
 
     public record RefundOrder(Refund refund, Payment payment) {

@@ -10,6 +10,7 @@ import com.evshare.payment.PaymentGateway.VerifiedPayment;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
+import tools.jackson.databind.json.JsonMapper;
 
 class PaymentGatewayTest {
 
@@ -47,13 +48,38 @@ class PaymentGatewayTest {
         PaymentConfig config = new PaymentConfig();
         MockEnvironment prod = new MockEnvironment();
         prod.setActiveProfiles("prod");
-        assertThatThrownBy(() -> config.paymentGateway("fake", prod)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> config.paymentGateway("paypal", new MockEnvironment()))
+        assertThatThrownBy(() -> gateway(config, "fake", "", prod)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> gateway(config, "paypal", "", new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class);
-        assertThat(config.paymentGateway("fake", new MockEnvironment()).provider()).isEqualTo("FAKE");
-        assertThatThrownBy(() -> config.paymentGateway("none", prod).requireAvailable())
+        assertThat(gateway(config, "fake", "", new MockEnvironment()).provider()).isEqualTo("FAKE");
+        assertThatThrownBy(() -> gateway(config, "none", "", prod).requireAvailable())
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo(ErrorCode.PAYMENTS_UNAVAILABLE));
+    }
+
+    @Test
+    void razorpayNeedsAllKeysAndLiveKeysOnlyWorkInProd() {
+        PaymentConfig config = new PaymentConfig();
+        MockEnvironment dev = new MockEnvironment();
+        MockEnvironment prod = new MockEnvironment();
+        prod.setActiveProfiles("prod");
+        assertThat(gateway(config, "razorpay", "rzp_test_abc", dev).provider()).isEqualTo("RAZORPAY");
+        assertThat(gateway(config, "razorpay", "rzp_live_abc", prod).provider()).isEqualTo("RAZORPAY");
+        for (String key : new String[] {"", "abc", "rzp_live_abc"}) {
+            assertThatThrownBy(() -> gateway(config, "razorpay", key, dev)).isInstanceOf(IllegalStateException.class);
+        }
+        for (PaymentProperties p : new PaymentProperties[] {
+                new PaymentProperties("razorpay", "rzp_test_abc", "", "webhook-secret-1234", ""),
+                new PaymentProperties("razorpay", "rzp_test_abc", "key-secret", "short", "")}) {
+            assertThatThrownBy(() -> config.paymentGateway(p, dev, JsonMapper.shared()))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(p.toString()).doesNotContain("secret", "short");
+        }
+    }
+
+    private static PaymentGateway gateway(PaymentConfig config, String provider, String keyId, MockEnvironment env) {
+        return config.paymentGateway(new PaymentProperties(provider, keyId, "key-secret", "webhook-secret-1234",
+                "http://localhost"), env, JsonMapper.shared());
     }
 
     private static PaymentProof proof(PaymentGateway gateway, String order) {

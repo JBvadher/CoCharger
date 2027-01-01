@@ -41,6 +41,13 @@ public class Refund {
     @Column(name = "reason_code", nullable = false, length = 32, updatable = false)
     private RefundReason reasonCode;
 
+    @Column(name = "reason_note", length = 1000, updatable = false)
+    private String reasonNote;
+
+    /** The FAILED refund this one replaces. */
+    @Column(name = "retry_of_refund_id", updatable = false)
+    private Long retryOfRefundId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private RefundStatus status = RefundStatus.PENDING;
@@ -68,21 +75,27 @@ public class Refund {
     }
 
     Refund(Payment payment, BigDecimal amount, BigDecimal refundPercent, RefundReason reasonCode,
-           Long requestedByUserId, String idempotencyKey, Instant now) {
+           String reasonNote, Long retryOfRefundId, Long requestedByUserId, String idempotencyKey, Instant now) {
         this.paymentId = payment.getId();
         this.amount = amount;
         this.currency = payment.getCurrency();
         this.refundPercent = refundPercent;
         this.reasonCode = reasonCode;
+        this.reasonNote = reasonNote;
+        this.retryOfRefundId = retryOfRefundId;
         this.requestedByUserId = requestedByUserId;
         this.idempotencyKey = idempotencyKey;
         this.createdAt = now;
     }
 
-    /** Applies the provider's answer; a finished refund never changes again. */
-    void record(RefundResult result, Instant now) {
+    /**
+     * Applies the provider's answer; a finished refund never changes again.
+     *
+     * @return true if the refund succeeded just now
+     */
+    boolean record(RefundResult result, Instant now) {
         if (status == RefundStatus.SUCCEEDED || status == RefundStatus.FAILED) {
-            return;
+            return false;
         }
         this.status = result.status();
         this.providerRefundId = result.providerRefundId();
@@ -90,6 +103,7 @@ public class Refund {
         if (status == RefundStatus.SUCCEEDED || status == RefundStatus.FAILED) {
             this.processedAt = now;
         }
+        return status == RefundStatus.SUCCEEDED;
     }
 
     public Long getId() {
@@ -98,6 +112,10 @@ public class Refund {
 
     public Long getPaymentId() {
         return paymentId;
+    }
+
+    public Long getRetryOfRefundId() {
+        return retryOfRefundId;
     }
 
     public BigDecimal getAmount() {

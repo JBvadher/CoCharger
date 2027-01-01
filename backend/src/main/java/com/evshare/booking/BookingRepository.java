@@ -60,6 +60,10 @@ interface BookingRepository extends JpaRepository<Booking, Long> {
                AND b.status = com.evshare.booking.BookingStatus.PENDING_PAYMENT ORDER BY h.expiresAt""")
     List<Long> findExpired(@Param("now") Instant now, Limit limit);
 
+    @Query("SELECT b.id FROM Booking b WHERE b.status = com.evshare.booking.BookingStatus.CONFIRMED"
+            + " AND b.endAt <= :now ORDER BY b.endAt")
+    List<Long> findEnded(@Param("now") Instant now, Limit limit);
+
     @Query("""
             SELECT b FROM Booking b
              WHERE b.driverUserId = :driver AND b.status IN :statuses

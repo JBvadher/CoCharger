@@ -4,7 +4,7 @@ _Last updated: 2027-01-01 (single `main` branch; last completed prompt: 19)_
 
 ## Current phase
 
-**Driver pages (Prompt 19): complete.** A driver can manage vehicles, open a charger, choose a real free time, see the backend's price, reserve it, start the payment, follow bookings and cancel them. Hosts have their pages (Prompt 18). The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
+**Payments, ledger, host earnings and payouts (Prompt 20, backend): complete in code, not yet run against the real Razorpay sandbox** (that needs test keys, see README "Razorpay sandbox"). Until `PAYMENT_PROVIDER=razorpay` is set with keys, the production default (`none`) refuses bookings. Driver pages (Prompt 19) and host pages (Prompt 18) exist; the payment page cannot open Razorpay Checkout yet.
 
 ## Completed prompts
 
@@ -359,6 +359,41 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - The vehicle list is not paginated (max 10 items).
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
+
+### Prompt 20 – Payments, ledger, host earnings and payouts (2027-01-01)
+
+**Scope:** Razorpay behind the existing `PaymentGateway` (orders, verification, signed webhooks, failed payments, refunds), payment history, platform commission, host earnings, payout records, double-entry ledger, reconciliation, host financial dashboard APIs. Backend only.
+
+**Decisions**
+- A booking is confirmed only through `BookingPayments.apply`, reached by a checkout signature plus server-side fetch, a signed webhook, or the reconciliation job.
+- A failed attempt leaves the order payable until the hold ends; a captured payment never goes back.
+- Webhook bodies are not stored (SHA-256 and ids only); no card, UPI or contact data is stored. `rzp_live_` keys start only with the prod profile.
+- Earnings become available 7 days (`earnings.hold_days`) after the booking is completed. A small job completes ended bookings, because without it no earnings would ever become payable; there is still no check-in.
+- Payouts are recorded by an admin after the transfer, for an exact set of earnings and their exact sum.
+- A refund the provider failed is retried as a new refund row with a new key (rule E17 changed).
+
+**Files created:** `db/migration/V19__financial_transactions.sql`; `common/config/UtcTime`; `payment/` `PaymentProperties`, `Signatures`, `RazorpayGateway`, `PaymentEventHandler`, `LedgerJournal`, `ReconciliationIssues`, `PaymentWebhooks`, `PaymentWebhookController`, `PaymentReconciliation`, `AdminReconciliationController`; `earnings/` `CommissionSplit`, `HostEarnings`, `EarningStatus`, `EarningResponse`, `EarningsSummary`, `EarningsQueries`, `HostEarningsController`, `HostPayouts`, `PayoutMethod`, `PayoutResponse`, `DuePayout`, `RecordPayoutRequest`, `AdminPayoutController`; `booking/` `BookingPaymentEvents`, `PaymentView`, `PaymentHistory`, `PaymentHistoryController`, `AdminPaymentController`; tests `CommissionSplitTest`, `RazorpayPaymentsIT`, `RazorpayStub`, `ReconciliationTestAccess`, `AuthTestTokens`.
+
+**Files modified:** `payment/` `PaymentGateway`, `DisabledPaymentGateway`, `FakePaymentGateway`, `PaymentConfig`, `Payment`, `PaymentStatus`, `PaymentLedger`, `PaymentRepository`, `Refund`, `RefundRepository`; `booking/` `Booking`, `BookingPayments`, `BookingRefunds`, `BookingCancellations`, `BookingRepository`, `BookingService`, `BookingJobs`; `ErrorCode`, `SecurityConfig`, `application.yml`; tests `PaymentGatewayTest`, `SchemaMigrationIT`, `EvShareApplicationIT`; `.env.example`, `README.md`, `project_details.md`, `PROJECT_STATUS.md`, `database/README.md`, `docs/` (architecture, api-conventions, business-rules, database-design).
+
+**Dependencies added:** none (JDK HTTP client and HMAC).
+
+**APIs:** new `POST /webhooks/{provider}`, `GET /payments`, `/host/earnings/summary`, `/host/earnings`, `/host/payouts`, `/admin/payments`, `/admin/refunds/{id}/retry`, `/admin/payouts`, `/admin/reconciliation` (details in project_details.md §5). Changed: `POST /bookings/{reference}/payment` returns `checkout.keyId` with Razorpay and reuses the order after a failed attempt.
+
+**Database changes:** V19: 5 new tables, 4 columns on `payments`, 1 on `refunds` (43 tables, 81 foreign keys, 136 checks, 173 indexes).
+
+**Tests executed (actual results)**
+- `./mvnw verify`: **398/398** unit tests and **240/240** integration tests (MySQL 8.4, Testcontainers) passed.
+- `RazorpayPaymentsIT` (27, in the 240) runs the real adapter over HTTP against a local stand-in: successful, failed, repeated, parallel and out-of-order events, forged checkout results and webhooks, wrong amounts, late payments, full, partial and failed refunds, payout, refund after payout, lost webhooks, records changed by hand.
+- **Not tested:** the real Razorpay sandbox (no keys). Frontend not changed; its tests were not re-run.
+
+**Known limitations**
+- The payment page does not open Razorpay Checkout.
+- Admins see only the last 4 digits of a host's bank account; making a transfer needs a secure, audited way to see the full number.
+- Provider fees and the provider's settlements to the bank are not in the ledger. Append-only is a code rule, not a database trigger.
+- A second capture for a paid order is reported to the admin, not refunded automatically.
+- No CSV export of earnings, no payout notifications, no admin or host finance pages.
+- Older development databases with simulated payments show `LEDGER_MISMATCH` issues; recreate them.
 
 ### Prompt 19 – Frontend driver experience (2027-01-01)
 
@@ -734,16 +769,14 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - The Host Agreement text is needed before hosts can sign up in production.
 - Terms of Service and Privacy Policy texts and pages are needed before registration opens.
 - `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
-- Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, place search with geocoding, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
+- Razorpay: run the sandbox with real test keys, then connect the checkout page; live keys and live webhook before launch.
+- Secure, audited view of a host's full bank account number for payouts; provider fees and settlements in the ledger; finance pages for hosts and admins.
+- Check-in, disputes, admin cancellation, notifications, place search with geocoding, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The payment integration is next: the driver pages stop at the started payment.
-
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
-
-Next frontend prompt, after the payment integration:
+Connect the payment page to Razorpay Checkout. It needs Razorpay test keys in `.env` (README "Razorpay sandbox"):
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5) and docs/architecture.md (§8). Connect the payment step of the booking page (`PaymentStep.tsx`) to Razorpay Checkout in test mode: open the checkout with the values of `POST /bookings/{reference}/payment`, send its signed result to `/payment/verify`, and follow the booking until the backend confirms it. Handle a closed checkout, failed payments and holds that end meanwhile. Add tests, check against the dev backend, update the docs and commit.
 

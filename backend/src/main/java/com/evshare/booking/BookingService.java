@@ -4,6 +4,7 @@ import com.evshare.charger.ChargerReservations;
 import com.evshare.charger.ChargerReservations.BookableCharger;
 import com.evshare.common.error.ApiException;
 import com.evshare.common.error.ErrorCode;
+import com.evshare.earnings.HostEarnings;
 import com.evshare.payment.PaymentGateway;
 import com.evshare.security.CurrentUser;
 import com.evshare.user.ProfileService;
@@ -24,7 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Quotes, reservations and hold expiry.
+ * Quotes, reservations, hold expiry and completion.
  *
  * <p>Concurrency (docs/architecture.md §7.3): {@link #create} locks the driver's row, then the
  * charger's row, and only then checks the time and inserts the booking, all in one READ COMMITTED
@@ -48,6 +49,7 @@ class BookingService {
     private final VehicleService vehicles;
     private final UserAccountService accounts;
     private final ProfileService profiles;
+    private final HostEarnings earnings;
     private final PaymentGateway gateway;
     private final JdbcTemplate jdbc;
     private final Clock clock;
@@ -56,7 +58,7 @@ class BookingService {
     BookingService(BookingRepository bookings, BookingHoldRepository holds, BookingLifecycle lifecycle,
                    BookingSettings settings, BookingTransactions transactions, ChargerReservations chargers,
                    VehicleService vehicles, UserAccountService accounts, ProfileService profiles,
-                   PaymentGateway gateway, JdbcTemplate jdbc, Clock clock) {
+                   HostEarnings earnings, PaymentGateway gateway, JdbcTemplate jdbc, Clock clock) {
         this.bookings = bookings;
         this.holds = holds;
         this.lifecycle = lifecycle;
@@ -66,6 +68,7 @@ class BookingService {
         this.vehicles = vehicles;
         this.accounts = accounts;
         this.profiles = profiles;
+        this.earnings = earnings;
         this.gateway = gateway;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -199,6 +202,38 @@ class BookingService {
         }
         hold.release(BookingStatus.EXPIRED, now);
         lifecycle.change(booking, BookingStatus.EXPIRED, BookingActor.SYSTEM, null, "Payment time ended", now);
+        return true;
+    }
+
+    // ------------------------------------------------------------ completion
+
+    /**
+     * Completes confirmed bookings whose time is over, which starts the hold period of the host's
+     * earnings. There is no check-in yet, so every booking ends this way (BR-CANC-05, E20).
+     *
+     * @return how many bookings were completed
+     */
+    int completeEnded() {
+        int completed = 0;
+        for (long id : bookings.findEnded(now(), Limit.of(EXPIRY_BATCH))) {
+            try {
+                completed += transactions.run(() -> complete(id)) ? 1 : 0;
+            } catch (RuntimeException e) {
+                log.warn("Could not complete booking {}", id, e); // the next run tries again
+            }
+        }
+        return completed;
+    }
+
+    private boolean complete(long bookingId) {
+        Booking booking = bookings.lockById(bookingId).orElseThrow();
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            return false;
+        }
+        Instant now = now();
+        booking.markCompleted(now);
+        lifecycle.change(booking, BookingStatus.COMPLETED, BookingActor.SYSTEM, null, "Booking time ended", now);
+        earnings.bookingOver(bookingId, now);
         return true;
     }
 

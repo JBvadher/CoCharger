@@ -27,6 +27,14 @@ class BookingJobs {
         }
     }
 
+    @Scheduled(fixedDelay = 300_000, initialDelay = 30_000)
+    void completeEnded() {
+        int completed = bookings.completeEnded();
+        if (completed > 0) {
+            log.info("Completed {} ended bookings", completed);
+        }
+    }
+
     @Scheduled(fixedDelay = 60_000, initialDelay = 20_000)
     void retryRefunds() {
         refunds.retryUnsent();

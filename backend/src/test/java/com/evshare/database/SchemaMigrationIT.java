@@ -43,9 +43,11 @@ class SchemaMigrationIT {
             "booking_status_history", "booking_price_items", "payments", "refunds", "host_payouts",
             "host_earnings", "reviews", "conversations", "messages", "notifications", "admin_audit_logs",
             "auth_sessions", "refresh_tokens", "email_verification_tokens", "password_reset_tokens",
-            "terms_acceptances");
+            "terms_acceptances", "payment_webhook_events", "ledger_transactions", "ledger_entries",
+            "reconciliation_runs", "reconciliation_issues");
 
-    static final List<String> APPEND_ONLY = List.of("booking_status_history", "admin_audit_logs", "terms_acceptances");
+    static final List<String> APPEND_ONLY = List.of("booking_status_history", "admin_audit_logs", "terms_acceptances",
+            "ledger_transactions", "ledger_entries", "reconciliation_runs");
 
     @Autowired
     JdbcTemplate jdbc;
@@ -64,10 +66,11 @@ class SchemaMigrationIT {
     void allMigrationsAppliedSuccessfully() {
         List<Map<String, Object>> history = jdbc.queryForList(
                 "SELECT version, success FROM flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank");
-        assertThat(history).hasSize(18);
+        assertThat(history).hasSize(19);
         assertThat(history).allSatisfy(row -> assertThat(row.get("success")).isEqualTo(Boolean.TRUE));
         assertThat(history).extracting(row -> row.get("version"))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18",
+                        "19");
         Integer repeatable = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NULL", Integer.class);
         assertThat(repeatable).as("development seed must not run outside the dev profile").isZero();
@@ -126,7 +129,8 @@ class SchemaMigrationIT {
                  WHERE constraint_schema = DATABASE() AND delete_rule <> 'RESTRICT'
                    AND table_name IN ('bookings', 'booking_holds', 'booking_status_history', 'booking_price_items',
                                       'payments', 'refunds', 'host_earnings', 'host_payouts', 'reviews',
-                                      'admin_audit_logs', 'charger_pricing', 'commission_rules')""",
+                                      'admin_audit_logs', 'charger_pricing', 'commission_rules',
+                                      'ledger_transactions', 'ledger_entries', 'reconciliation_issues')""",
                 Integer.class);
         assertThat(cascades).isZero();
     }
@@ -392,6 +396,31 @@ class SchemaMigrationIT {
         for (String status : List.of("REFUND_PENDING", "REFUNDED", "DISPUTED")) {
             jdbc.update("UPDATE bookings SET status = ? WHERE id = ?", status, bookingId);
         }
+    }
+
+    @Test
+    void ledgerRowsNeedOneSourceOnceAndPositiveAmounts() {
+        long bookingId = insertBooking("EVS-ABC234", "2027-01-04 10:00:00", "2027-01-04 12:00:00", "key-1");
+        jdbc.update("INSERT INTO payments (booking_id, provider, provider_order_id, amount, currency, idempotency_key)"
+                + " VALUES (?, 'RAZORPAY', 'order_1', 160.00, 'INR', 'k1')", bookingId);
+        long paymentId = lastId();
+        assertRejected("UPDATE payments SET captured_amount = 1.00 WHERE id = " + paymentId);
+        String tx = "INSERT INTO ledger_transactions (transaction_type, booking_id, payment_id, currency, occurred_at) VALUES ";
+        assertRejected(tx + "('PAYMENT_CAPTURED', " + bookingId + ", NULL, 'INR', NOW(6))");
+        assertRejected(tx + "('HOST_PAYOUT', NULL, " + paymentId + ", 'INR', NOW(6))");
+        jdbc.update(tx + "('PAYMENT_CAPTURED', ?, ?, 'INR', NOW(6))", bookingId, paymentId);
+        long txId = lastId();
+        assertRejected(tx + "('PAYMENT_CAPTURED', " + bookingId + ", " + paymentId + ", 'INR', NOW(6))");
+        String entry = "INSERT INTO ledger_entries (transaction_id, account, host_profile_id, direction, amount) VALUES ("
+                + txId + ", ";
+        assertRejected(entry + "'PROVIDER_CLEARING', NULL, 'DEBIT', 0)");
+        assertRejected(entry + "'HOST_PAYABLE', NULL, 'CREDIT', 1)");
+        assertRejected(entry + "'CASH', NULL, 'DEBIT', 1)");
+        jdbc.update(entry + "'PROVIDER_CLEARING', NULL, 'DEBIT', 160.00)");
+        String event = "INSERT INTO payment_webhook_events (provider, event_id, event_type, payload_sha256)"
+                + " VALUES ('RAZORPAY', 'evt_1', 'payment.captured', 'x')";
+        jdbc.update(event);
+        assertRejected(event);
     }
 
     @Test

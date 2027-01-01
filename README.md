@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments go through a boundary with a simulated provider for development only; **no real payment provider is connected yet**. The frontend has the public website (landing, find chargers, become a host, how it works, about, contact, FAQ) with live charger search (list, map, filters, charger preview), and registration, login, profile, address and password pages connected to the APIs. Hosts can verify themselves, create and edit charger listings (photos, price, opening hours), submit them for approval and manage them. There are no vehicle, booking, payout or admin pages yet; host and listing reviews are done through the admin API. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments: a Razorpay adapter with verified checkout signatures and webhooks, refunds, a double-entry ledger, platform commission, host earnings, manual payouts and reconciliation (backend APIs); a simulated provider is the development default. **The Razorpay adapter is tested against a local stand-in, not yet against the real sandbox, and the web page cannot open Razorpay Checkout yet.** The frontend has the public website (landing, find chargers, become a host, how it works, about, contact, FAQ) with live charger search (list, map, filters, charger preview), and registration, login, profile, address and password pages connected to the APIs. Hosts can verify themselves, create and edit charger listings (photos, price, opening hours), submit them for approval and manage them. Drivers have vehicle, booking and cancellation pages. There are no earnings, payout or admin pages yet; host and listing reviews are done through the admin API. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -55,6 +55,8 @@ Backend settings you may want to change (all optional in development; full list 
 | `ADMIN_BOOTSTRAP_EMAIL` | empty | At startup, if no admin exists, grants ADMIN to the registered account with this email |
 | `DATA_ENCRYPTION_KEY` | empty in dev (random key per run) | Base64 key of exactly 32 random bytes (AES-256-GCM) for payout account numbers and host verification documents. **Required in prod; keep it safe and backed up: losing it makes that data unreadable.** Set it in dev too if you want uploaded documents to stay readable after a restart. Generate with the same `node -e` command as `JWT_SECRET` |
 | `STORAGE_DIR` | `./data/uploads` (relative to the backend folder) | File storage (encrypted verification documents, charger listing photos). Use an absolute path in prod, outside any web root, and include it in backups |
+| `PAYMENT_PROVIDER` | `fake` in dev, `none` elsewhere | `fake` = simulated payments (refused in prod), `none` = no bookings, `razorpay` = Razorpay |
+| `PAYMENT_KEY_ID`, `PAYMENT_KEY_SECRET`, `PAYMENT_WEBHOOK_SECRET` | empty | Required with `razorpay`, see [Razorpay sandbox](#razorpay-sandbox). Secrets: only in `.env` or the server environment |
 | `HOST_AGREEMENT_VERSION` | `2026-12-01` | Current Host Agreement version hosts must accept before submitting onboarding |
 | `VITE_SUPPORT_EMAIL` | empty | Public support address on the Contact page (compiled into the frontend, so set it before `npm run build`). While empty the page says the inbox is not open yet |
 | `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | public OpenStreetMap tiles and credit | Map background: any OpenStreetMap-compatible tile URL (`{z}/{x}/{y}`) and its credit line (HTML). The public OpenStreetMap server is for development and light use only; **use a tile provider whose terms allow your traffic in production**. Compiled into the frontend, so a key in the URL is public: restrict it to your domain |
@@ -79,7 +81,7 @@ Option B – local MySQL: create the database and user once (edit the password i
 mysql -u root -p < database/create-database.sql
 ```
 
-Tables are created by Flyway migrations when the backend starts (migrations `V1`–`V16`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
+Tables are created by Flyway migrations when the backend starts (migrations `V1`–`V19`, see [docs/database-design.md](docs/database-design.md)). The `dev` profile also loads development seed data with temporary logins listed in [database/README.md](database/README.md#development-seed-data). Details: [database/README.md](database/README.md).
 
 ### 2. Start the backend (port 8080)
 
@@ -128,6 +130,32 @@ Pages: `/`, `/chargers`, `/become-a-host`, `/how-it-works`, `/about`, `/contact`
 - Booking through the API, as `driver1@evshare.test` (Bookings in Swagger UI): `POST /api/v1/bookings/quote`, then `POST /api/v1/bookings` with an `Idempotency-Key` header (8–40 letters, digits, `-`, `_`), then `POST /api/v1/bookings/{reference}/payment`. With the simulated provider (`PAYMENT_PROVIDER=fake`, the dev default) the answer's `checkout` contains `testPaymentId` and `testSignature`; send them with `orderId` to `POST /api/v1/bookings/{reference}/payment/verify` to confirm. No money moves. Unpaid bookings expire after 10 minutes.
 - New registrations: the verification link is printed in the backend log (`[dev mail] Email verification for …`); post the part after `#token=` to `POST /api/v1/auth/verify-email` as `{"token": "…"}`. Password reset links work the same way.
 
+## Razorpay sandbox
+
+No real money moves with test keys. No card, UPI or contact data reaches or is stored by EVShare.
+
+1. Create a Razorpay account and switch the Dashboard to **Test Mode**.
+2. Create test API keys (Account & Settings > API Keys). The key id starts with `rzp_test_`. The key secret is shown once.
+3. Make the local backend reachable over public HTTPS, because Razorpay does not call `localhost`. Use a tunnel to port 8080; Razorpay's [webhook test page](https://razorpay.com/docs/webhooks/validate-test) names `zrok` and lists tunnel domains it refuses. Without a tunnel payments still work: the signed checkout result confirms them, and the reconciliation job (every 15 minutes) finds lost ones.
+4. In Test Mode create a webhook (Account & Settings > Webhooks) with the URL `https://<your-tunnel>/api/v1/webhooks/razorpay`, a secret of your own (16 characters or more) and the events `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, `refund.failed`.
+5. Put the values in `.env` (never commit it) and restart the backend:
+
+   ```
+   PAYMENT_PROVIDER=razorpay
+   PAYMENT_KEY_ID=rzp_test_xxxxxxxxxxxxxx
+   PAYMENT_KEY_SECRET=<key secret>
+   PAYMENT_WEBHOOK_SECRET=<webhook secret>
+   ```
+
+6. `POST /api/v1/bookings/{reference}/payment` now returns a Razorpay `orderId` and `checkout.keyId` for Razorpay Checkout. The EVShare page does not open the checkout yet (next prompt), so a sandbox payment needs a small page of your own with [Standard Checkout](https://razorpay.com/docs/developer-tools/integrations/standard-checkout). Send its `razorpay_order_id`, `razorpay_payment_id` and `razorpay_signature` as `orderId`, `paymentId` and `signature` to `/payment/verify`.
+7. In test mode Razorpay's mock bank page has **Success** and **Failure** buttons for netbanking; test cards are on [its test card page](https://razorpay.com/docs/payments/payments/test-card-details).
+
+Startup fails with a clear message when a value is missing or when `rzp_live_` keys are used outside the prod profile. Use separate live keys and a separate live webhook in production.
+
+Admins see payments, refunds, due payouts and reconciliation issues in Swagger UI (`/admin/payments`, `/admin/payouts`, `/admin/reconciliation`); hosts see theirs under `/host/earnings` and `/host/payouts`. Payouts are manual: transfer the money first, then record it with `POST /admin/payouts`.
+
+Development databases that already hold payments made with the simulated provider before migration V19 report `LEDGER_MISMATCH` for them, because those payments have no ledger rows. Recreate the development database to get rid of them.
+
 ## Tests and builds
 
 | Command (run inside the folder) | What it does |
@@ -149,6 +177,8 @@ Target: a single Ubuntu LTS server (docs/architecture.md §15). Deployment scrip
 5. Run `java -jar evshare.jar` as a systemd service with `EnvironmentFile=/etc/evshare/evshare.env`, bound to `127.0.0.1:8080`. Flyway migrates the schema on startup.
 6. Nginx: TLS (Let's Encrypt), serve `frontend/dist/` at `/`, proxy `/api/` to `127.0.0.1:8080`, fall back to `index.html` for client-side routes.
 7. Verify `GET https://<your-domain>/api/v1/health/readiness` returns `{"status":"UP"}` (use `/api/v1/health/liveness` for process monitoring).
+
+For payments set the live `PAYMENT_*` values (see [Razorpay sandbox](#razorpay-sandbox)) and create the live webhook for `https://<your-domain>/api/v1/webhooks/razorpay`.
 
 ## Documentation
 

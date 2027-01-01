@@ -86,7 +86,12 @@ Illustrative only – the full list is produced per module during implementation
 | `GET/POST /host/chargers`, `GET/PUT /host/chargers/{id}`, `POST /host/chargers/{id}/submit` / `pause` / `resume` / `archive`, `POST /host/chargers/{id}/photos`, `GET/DELETE /host/chargers/{id}/photos/{photoId}`, `POST …/photos/{photoId}/cover` | Listings (implemented, Prompt 11) | FR-CHG |
 | `GET/POST/PUT /host/chargers/{id}/availability`, `GET …/availability/calendar`, `POST …/availability/validate`, `POST /host/chargers/{id}/availability/blocks`, `DELETE …/blocks/{blockId}`, `PUT/DELETE …/availability/closure`; `POST /chargers/{id}/availability/validate` (signed-in users); `GET/PUT /admin/chargers/{id}/availability` | Availability (implemented, Prompt 12; replaces the planned `availability-windows` / `blocks` paths) | FR-AVL |
 | `GET /admin/chargers?status=SUBMITTED`, `GET/PUT /admin/chargers/{id}`, `POST /admin/chargers/{id}/start-review` / `approve` / `reject` / `suspend` / `reinstate` / `archive` | Approval (implemented as an API, Prompt 11) | FR-APPR |
-| `POST /webhooks/razorpay` | Provider events | FR-PAY-03/04 |
+| `POST /webhooks/razorpay` | Provider events (implemented, Prompt 20) | FR-PAY-03/04 |
+| `GET /payments` | The driver's payments with refunds | FR-PAY |
+| `GET /host/earnings/summary`, `GET /host/earnings`, `GET /host/payouts`, `GET /host/payouts/{id}` | Host financial dashboard | FR-EARN |
+| `GET /admin/payments`, `GET /admin/payments/{id}`, `POST /admin/payments/{id}/refund`, `POST /admin/refunds/{id}/retry` | Payments and refunds | FR-PAY |
+| `GET /admin/payouts/due`, `GET /admin/payouts/due/{hostProfileId}`, `GET/POST /admin/payouts`, `GET /admin/payouts/{id}` | Manual payouts | FR-EARN |
+| `GET/POST /admin/reconciliation/runs`, `GET /admin/reconciliation/issues`, `POST …/issues/{id}/resolve` | Reconciliation | BR-PAY |
 
 ## 4. HTTP methods and status codes
 
@@ -103,11 +108,11 @@ Error status codes:
 
 | Status | When | Example `code` |
 |---|---|---|
-| `400` | Malformed JSON, wrong types, failed field validation, invalid emailed link | `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_OR_EXPIRED_TOKEN` |
+| `400` | Malformed JSON, wrong types, failed field validation, invalid emailed link | `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_OR_EXPIRED_TOKEN`, `WEBHOOK_REJECTED` |
 | `401` | Missing/invalid/expired access token, bad credentials | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
 | `403` | Authenticated but not allowed; cookie request from a foreign origin | `FORBIDDEN`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`, `ORIGIN_NOT_ALLOWED` |
 | `404` | Resource missing **or not owned by caller** (no existence leak) | `NOT_FOUND`, `CHARGER_NOT_AVAILABLE` |
-| `409` | Conflicts with current state or a concurrent change | `SLOT_UNAVAILABLE`, `INVALID_BOOKING_STATE`, `CONCURRENT_MODIFICATION`, `EMAIL_ALREADY_REGISTERED`, `ACCOUNT_STATE_CONFLICT` |
+| `409` | Conflicts with current state or a concurrent change | `SLOT_UNAVAILABLE`, `INVALID_BOOKING_STATE`, `CONCURRENT_MODIFICATION`, `EMAIL_ALREADY_REGISTERED`, `ACCOUNT_STATE_CONFLICT`, `REFUND_NOT_POSSIBLE`, `PAYOUT_MISMATCH`, `PAYOUT_REFERENCE_USED` |
 | `413` | Upload too large | `FILE_TOO_LARGE` |
 | `415` | Unsupported media / image type | `UNSUPPORTED_MEDIA_TYPE` |
 | `422` | Well-formed and valid fields, but a business rule rejects it | `OWN_CHARGER`, `VEHICLE_INCOMPATIBLE`, `OUTSIDE_AVAILABILITY`, `LEAD_TIME_TOO_SHORT`, `TOO_MANY_PENDING`, `REFUND_EXCEEDS_PAID`, `SELF_ACTION_NOT_ALLOWED` |
@@ -253,8 +258,9 @@ Enforced by a small in-memory fixed-window limiter in the backend (single instan
 
 - Path: `POST /api/v1/webhooks/{provider}`; no bearer auth, CSRF not applicable.
 - The raw request body is read and verified against the provider signature header with `PAYMENT_WEBHOOK_SECRET` before parsing.
-- Invalid signature → `400` (no detail in body). Valid but already processed → `200`. Valid and processed → `200`. Internal failure → `500` so the provider retries.
-- Processing is idempotent by provider event id (BR-PAY-06).
+- Invalid signature → `400 WEBHOOK_REJECTED`, nothing stored. Another provider than the configured one → `404`. Bodies over 256 KB are refused. Valid but already processed, or of no interest → `200`. Internal failure → `500`, so the provider sends it again.
+- Processing is idempotent by provider event id (`X-Razorpay-Event-Id`, else the body's SHA-256), stored in `payment_webhook_events` (BR-PAY-06). The body itself is never stored or logged.
+- Events may arrive in any order; a failed attempt never undoes a captured payment.
 
 ## 14. Health
 

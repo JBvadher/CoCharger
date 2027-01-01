@@ -3,30 +3,32 @@ package com.evshare.booking;
 import com.evshare.charger.ChargerReservations;
 import com.evshare.common.error.ApiException;
 import com.evshare.common.error.ErrorCode;
+import com.evshare.earnings.HostEarnings;
+import com.evshare.payment.LedgerJournal;
 import com.evshare.payment.Payment;
 import com.evshare.payment.PaymentGateway;
+import com.evshare.payment.PaymentGateway.FailedPayment;
 import com.evshare.payment.PaymentGateway.PaymentProof;
 import com.evshare.payment.PaymentGateway.VerifiedPayment;
 import com.evshare.payment.PaymentLedger;
 import com.evshare.payment.PaymentStatus;
+import com.evshare.payment.ReconciliationIssues;
+import com.evshare.payment.ReconciliationIssues.Type;
 import com.evshare.payment.RefundReason;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
  * Payment of a booking. {@link #apply} is the single way to CONFIRMED and accepts only a
- * {@link VerifiedPayment}, which only the {@link PaymentGateway} can produce; a future webhook
- * controller calls it too. Provider calls run outside database transactions.
+ * {@link VerifiedPayment}, which only the {@link PaymentGateway} can produce: from the client's
+ * signed result, a signed webhook or reconciliation. Provider calls run outside database
+ * transactions.
  */
 @Service
 class BookingPayments {
-
-    private static final Logger log = LoggerFactory.getLogger(BookingPayments.class);
 
     private final BookingRepository bookings;
     private final BookingHoldRepository holds;
@@ -35,12 +37,16 @@ class BookingPayments {
     private final BookingRefunds refunds;
     private final ChargerReservations chargers;
     private final PaymentLedger ledger;
+    private final HostEarnings earnings;
+    private final LedgerJournal journal;
+    private final ReconciliationIssues issues;
     private final PaymentGateway gateway;
     private final Clock clock;
 
     BookingPayments(BookingRepository bookings, BookingHoldRepository holds, BookingLifecycle lifecycle,
                     BookingTransactions transactions, BookingRefunds refunds, ChargerReservations chargers,
-                    PaymentLedger ledger, PaymentGateway gateway, Clock clock) {
+                    PaymentLedger ledger, HostEarnings earnings, LedgerJournal journal, ReconciliationIssues issues,
+                    PaymentGateway gateway, Clock clock) {
         this.bookings = bookings;
         this.holds = holds;
         this.lifecycle = lifecycle;
@@ -48,6 +54,9 @@ class BookingPayments {
         this.refunds = refunds;
         this.chargers = chargers;
         this.ledger = ledger;
+        this.earnings = earnings;
+        this.journal = journal;
+        this.issues = issues;
         this.gateway = gateway;
         this.clock = clock;
     }
@@ -93,7 +102,7 @@ class BookingPayments {
             if (p.getStatus() == PaymentStatus.FLAGGED) {
                 throw new ApiException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
             }
-            open = p.getStatus() == PaymentStatus.CREATED ? p : open;
+            open = p.isCaptured() ? open : p; // after a failed attempt the same order is paid again
         }
         return new Start(booking, hold, open);
     }
@@ -133,13 +142,21 @@ class BookingPayments {
             chargers.lock(chargerId);
             Booking booking = bookings.lockById(bookingId).orElseThrow();
             Payment payment = ledger.findByOrder(gateway.provider(), verified.orderId()).orElseThrow();
-            if (payment.getStatus() == PaymentStatus.SUCCEEDED || payment.getStatus() == PaymentStatus.FLAGGED) {
+            if (payment.isCaptured()) {
+                if (!verified.paymentId().equals(payment.getProviderPaymentId())) {
+                    issues.report(Type.DUPLICATE_CAPTURE, "payment:" + payment.getId(), "Also captured: "
+                            + verified.paymentId() + " of " + verified.amount().toPlainString() + " "
+                            + verified.currency() + ". Refund it at the provider");
+                }
                 return new Outcome(payment.getStatus() == PaymentStatus.SUCCEEDED, null);
             }
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
             payment.capture(verified, now);
             if (payment.getStatus() == PaymentStatus.FLAGGED) {
-                log.error("Payment {} of booking {} does not match the booking total", payment.getId(), bookingId);
+                journal.recordRefundable(payment, now);
+                issues.report(Type.AMOUNT_MISMATCH, "payment:" + payment.getId(), "Captured "
+                        + verified.amount().toPlainString() + " " + verified.currency() + " instead of "
+                        + payment.getAmount().toPlainString() + " " + payment.getCurrency());
                 return new Outcome(false, null);
             }
             BookingHold hold = holds.findByBookingId(bookingId).orElseThrow();
@@ -150,17 +167,30 @@ class BookingPayments {
                 hold.release(BookingStatus.CONFIRMED, now);
                 lifecycle.change(booking, BookingStatus.CONFIRMED, BookingActor.SYSTEM, null,
                         "Payment verified (" + verified.source() + ")", now);
+                earnings.paymentConfirmed(payment, now);
                 return new Outcome(true, null);
             }
+            journal.recordRefundable(payment, now);
             if (booking.getStatus() == BookingStatus.PENDING_PAYMENT) {
                 hold.release(BookingStatus.EXPIRED, now);
                 lifecycle.change(booking, BookingStatus.EXPIRED, BookingActor.SYSTEM, null, "Payment time ended", now);
             }
             return new Outcome(true, refunds.request(booking, payment, CancellationPolicy.FULL,
-                    RefundReason.LATE_PAYMENT, BookingActor.SYSTEM, null, now));
+                    RefundReason.LATE_PAYMENT, null, BookingActor.SYSTEM, null, now));
         });
         refunds.sendQuietly(outcome.refundId());
         return outcome.exact();
+    }
+
+    /** Notes a failed attempt. The booking stays PENDING_PAYMENT and the driver can try again (FR-PAY-07). */
+    void failed(FailedPayment failure) {
+        Payment found = ledger.findByOrder(gateway.provider(), failure.orderId())
+                .orElseThrow(() -> new ApiException(ErrorCode.PAYMENT_VERIFICATION_FAILED));
+        transactions.run(() -> {
+            bookings.lockById(found.getBookingId()).orElseThrow();
+            ledger.findByOrder(gateway.provider(), failure.orderId()).orElseThrow().fail(failure);
+            return null;
+        });
     }
 
     private record Outcome(boolean exact, Long refundId) {

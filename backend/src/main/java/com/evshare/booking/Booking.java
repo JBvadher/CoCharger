@@ -80,6 +80,9 @@ class Booking {
     @Column(name = "idempotency_key", nullable = false, length = 64, updatable = false)
     private String idempotencyKey;
 
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 
@@ -128,6 +131,10 @@ class Booking {
 
     void setStatus(BookingStatus status) {
         this.status = status;
+    }
+
+    void markCompleted(Instant now) {
+        this.completedAt = now;
     }
 
     void markCancelled(BookingActor role, long userId, String reason, Instant now) {

@@ -4,16 +4,13 @@ import com.evshare.common.error.ApiException;
 import com.evshare.common.error.ErrorCode;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.HexFormat;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Simulated provider for development and tests; {@link PaymentConfig} refuses it in prod. No money
@@ -51,8 +48,7 @@ class FakePaymentGateway implements PaymentGateway {
     @Override
     public VerifiedPayment verify(PaymentProof proof) {
         Matcher order = ORDER.matcher(proof.orderId());
-        byte[] expected = hmac(proof.orderId() + "|" + proof.paymentId()).getBytes(StandardCharsets.UTF_8);
-        if (!MessageDigest.isEqual(expected, proof.signature().getBytes(StandardCharsets.UTF_8)) || !order.matches()) {
+        if (!Signatures.same(hmac(proof.orderId() + "|" + proof.paymentId()), proof.signature()) || !order.matches()) {
             throw new ApiException(ErrorCode.PAYMENT_VERIFICATION_FAILED);
         }
         return new VerifiedPayment(proof.orderId(), proof.paymentId(),
@@ -65,13 +61,28 @@ class FakePaymentGateway implements PaymentGateway {
         return new RefundResult("fakeref_" + hmac(idempotencyKey).substring(0, 32), RefundStatus.SUCCEEDED, null);
     }
 
+    /** The simulation sends no webhooks, so none is genuine. */
+    @Override
+    public Optional<WebhookEvent> webhook(byte[] body, UnaryOperator<String> header) {
+        return Optional.empty();
+    }
+
+    @Override
+    public OrderState fetchOrder(String orderId) {
+        return new OrderState(null, null);
+    }
+
+    @Override
+    public RefundResult fetchRefund(String providerRefundId) {
+        return new RefundResult(providerRefundId, RefundStatus.SUCCEEDED, null);
+    }
+
+    @Override
+    public Optional<PaymentTotals> fetchTotals(String providerPaymentId) {
+        return Optional.empty();
+    }
+
     private String hmac(String value) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
+        return Signatures.hmacSha256(key, value.getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -1,5 +1,6 @@
 package com.evshare.payment;
 
+import com.evshare.payment.PaymentGateway.FailedPayment;
 import com.evshare.payment.PaymentGateway.VerificationSource;
 import com.evshare.payment.PaymentGateway.VerifiedPayment;
 import jakarta.persistence.Column;
@@ -41,6 +42,13 @@ public class Payment {
     @Column(nullable = false, length = 3, updatable = false)
     private String currency;
 
+    /** What the provider really captured; not {@link #amount} only when FLAGGED. */
+    @Column(name = "captured_amount", precision = 12, scale = 2)
+    private BigDecimal capturedAmount;
+
+    @Column(name = "captured_currency", length = 3)
+    private String capturedCurrency;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private PaymentStatus status = PaymentStatus.CREATED;
@@ -54,6 +62,9 @@ public class Payment {
 
     @Column(name = "verified_at")
     private Instant verifiedAt;
+
+    @Column(name = "failure_code", length = 64)
+    private String failureCode;
 
     @Column(name = "failure_reason", length = 500)
     private String failureReason;
@@ -82,11 +93,41 @@ public class Payment {
     public void capture(VerifiedPayment p, Instant now) {
         boolean exact = p.amount().compareTo(amount) == 0 && p.currency().equals(currency);
         this.status = exact ? PaymentStatus.SUCCEEDED : PaymentStatus.FLAGGED;
+        this.capturedAmount = p.amount();
+        this.capturedCurrency = p.currency();
+        this.failureCode = exact ? null : "AMOUNT_MISMATCH";
         this.failureReason = exact ? null : "Captured " + p.amount().toPlainString() + " " + p.currency();
         this.providerPaymentId = p.paymentId();
         this.method = p.method();
         this.verificationSource = p.source();
         this.verifiedAt = now;
+    }
+
+    /** Notes a failed attempt. The order stays payable, and a captured payment never goes back. */
+    public void fail(FailedPayment f) {
+        if (isCaptured()) {
+            return;
+        }
+        this.status = PaymentStatus.FAILED;
+        this.failureCode = Signatures.cut(f.code(), 64);
+        this.failureReason = Signatures.cut(f.reason(), 500);
+    }
+
+    /** Money was taken: SUCCEEDED or FLAGGED. */
+    public boolean isCaptured() {
+        return status == PaymentStatus.SUCCEEDED || status == PaymentStatus.FLAGGED;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public BigDecimal getCapturedAmount() {
+        return capturedAmount;
+    }
+
+    public String getCapturedCurrency() {
+        return capturedCurrency;
     }
 
     public Long getId() {

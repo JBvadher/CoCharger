@@ -169,9 +169,13 @@ app:
   host:
     agreement-version: ${HOST_AGREEMENT_VERSION:2026-12-01}
     max-document-bytes: 5242880
-  # Payments: none (bookings are refused with 503) or fake (dev/test only, refused in prod).
+  # Payments: none (bookings are refused with 503), fake (dev/test only, refused in prod) or
+  # razorpay (rzp_test_ keys = sandbox; rzp_live_ keys are accepted in the prod profile only).
   payment:
     provider: ${PAYMENT_PROVIDER:none}
+    key-id: ${PAYMENT_KEY_ID:}
+    key-secret: ${PAYMENT_KEY_SECRET:}
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
   # Charger listing photos (re-encoded JPEG without metadata, stored under STORAGE_DIR).
   charger:
     max-photo-bytes: 5242880
