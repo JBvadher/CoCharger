@@ -1,6 +1,6 @@
 # EVShare – Project Status
 
-_Last updated: 2026-12-07 (Prompt 12)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 12)_
 
 ## Current phase
 
@@ -515,7 +515,7 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 - GST treatment of commission/bookings to be reviewed with an accountant before public launch (not blocking development).
 - Production map tile / geocoding account to be opened at deployment time (config only).
-- No `main` branch yet (user's choice); work lives on `claude/*` branches.
+- All code lives on the single `main` branch (user's decision, 2027-01-01): commit and push every prompt there, no feature branches. The older `claude/project-thread-*` branches are fully contained in `main` and are no longer updated.
 - Windows and macOS runs not yet verified on real machines (only Linux).
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
