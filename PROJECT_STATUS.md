@@ -381,7 +381,7 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Backend `./mvnw verify`: unit/slice **390/390**, integration **212/212** passed.
 - Frontend `npm test`: **79/79** passed (7 files; 21 for the search page). `npm run build` passed: first load 102.5 KB JS gzipped, map 44.6 KB loaded separately.
 - Chromium against the real backend (dev profile, MySQL 8.4, seed data plus temporary listings and photos): place search, paging, current location allowed and denied, distance, dragging the map and searching there, connector filter, preview from card and from marker with the keyboard, focus returned on close. No horizontal overflow at 320, 390, 768, 1024 and 1440 px.
-- **Not verified:** real OpenStreetMap tiles. The test environment cannot reach the tile server, so placeholder tiles and the failed-tiles message were tested instead.
+- Map background checked with real OpenStreetMap tiles in Chromium (all tile requests answered 200) and, with the tile server blocked, the failed-tiles note.
 
 **Known limitations**
 - No geocoding: a place where no charger is listed finds nothing, and names must match the host's spelling (Bangalore / Bengaluru).
