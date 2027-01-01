@@ -1,34 +1,63 @@
-import { Link } from 'react-router';
+import { Link, Navigate, useLocation } from 'react-router';
+import { login, useSession, type SessionEnd } from '../../api/session';
 import Field from '../../components/Field';
-import AuthForm from './AuthForm';
+import Form, { text } from '../../components/Form';
+import styles from './AuthPage.module.css';
 import { validateLogin } from './validation';
 
+const ENDED_TEXT: Record<SessionEnd, string> = {
+  logout: 'You have logged out.',
+  expired: 'Your session has ended. Log in again to continue.',
+  suspended: 'This account has been deactivated. Contact support if you think this is a mistake.',
+};
+
 export default function LoginPage() {
+  const session = useSession();
+  // Set by RequireAuth only, so it is always a page of this app.
+  const state = useLocation().state as { from?: string; registered?: boolean } | null;
+
+  if (session.status === 'authenticated') return <Navigate to={state?.from ?? '/account/profile'} replace />;
+
+  const ended = session.status === 'anonymous' ? session.ended : undefined;
+  const notice = state?.registered
+    ? 'Your account is ready. Log in to use it.'
+    : ended
+      ? ENDED_TEXT[ended]
+      : state?.from && 'Log in to open that page.';
+
   return (
-    <>
+    <div className={`container section ${styles.page}`}>
       <title>Log in | EVShare</title>
-      <AuthForm
-        title="Log in"
-        notice="Accounts are not open yet. You can look at this form, but it won’t log you in."
+      <h1>Log in</h1>
+      {notice && <p className="notice">{notice}</p>}
+      <Form
         submitLabel="Log in"
-        validate={(data) => validateLogin(String(data.get('email')).trim(), String(data.get('password')))}
-        footer={
-          <>
-            New to EVShare? <Link to="/register">Sign up</Link>
-          </>
-        }
+        pendingLabel="Logging in…"
+        validate={(data) => validateLogin(text(data, 'email'), String(data.get('password')))}
+        onSubmit={(data) => login(text(data, 'email'), String(data.get('password')))}
       >
         {(errors) => (
           <>
             <Field label="Email" error={errors.email}>
-              {(control) => <input {...control} type="email" name="email" autoComplete="email" maxLength={254} />}
+              {(control) => <input {...control} type="email" name="email" autoComplete="username" maxLength={254} />}
             </Field>
             <Field label="Password" error={errors.password}>
-              {(control) => <input {...control} type="password" name="password" autoComplete="current-password" />}
+              {(control) => (
+                <input
+                  {...control}
+                  type="password"
+                  name="password"
+                  autoComplete="current-password"
+                  maxLength={200}
+                />
+              )}
             </Field>
           </>
         )}
-      </AuthForm>
-    </>
+      </Form>
+      <p>
+        New to EVShare? <Link to="/register">Sign up</Link>
+      </p>
+    </div>
   );
 }

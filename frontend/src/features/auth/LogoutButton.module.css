@@ -1,0 +1,11 @@
+.logout {
+  position: relative;
+}
+
+.failure {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 11;
+  width: min(20rem, 80vw);
+}

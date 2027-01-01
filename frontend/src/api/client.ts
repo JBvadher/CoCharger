@@ -1,51 +1,31 @@
-import { ApiError, type ApiErrorBody } from './errors';
+import { ApiError } from './errors';
+import { send } from './http';
+import { currentAccess, refreshSession } from './session';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
-
-function isApiErrorBody(value: unknown): value is ApiErrorBody {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as ApiErrorBody).code === 'string' &&
-    typeof (value as ApiErrorBody).message === 'string'
-  );
-}
-
-async function parseError(response: Response): Promise<ApiError> {
-  let body: unknown = null;
-  try {
-    body = await response.json();
-  } catch {
-    // Non-JSON error (e.g. proxy error page); fall through to a generic error.
-  }
-  if (isApiErrorBody(body)) {
-    return new ApiError(response.status, { ...body, fieldErrors: body.fieldErrors ?? [] });
-  }
-  return new ApiError(response.status, {
-    code: response.status >= 500 ? 'INTERNAL_ERROR' : 'HTTP_ERROR',
-    message: `Request failed with status ${response.status}.`,
-    fieldErrors: [],
-    requestId: response.headers.get('X-Request-Id') ?? undefined,
-  });
-}
-
+/**
+ * API call as the signed-in user. A 401 means the access token expired or was replaced: the session
+ * is refreshed once and the call repeated (the backend did nothing for the rejected one).
+ */
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set('Accept', 'application/json');
-  if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+  const used = currentAccess();
+  try {
+    return await send<T>(path, init, used?.token);
+  } catch (error) {
+    if (!used || !(error instanceof ApiError) || error.status !== 401) throw error;
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, credentials: 'same-origin' });
-  if (!response.ok) {
-    throw await parseError(response);
+    // A parallel call may already have refreshed the token.
+    if (currentAccess()?.token === used.token) await refreshSession();
+    const fresh = currentAccess();
+    // Another tab may have logged in as someone else: never repeat this user's request as them.
+    if (fresh?.userId !== used.userId) throw error;
+    return send<T>(path, init, fresh.token);
   }
-  if (response.status === 204) {
-    return undefined as T;
-  }
-  return (await response.json()) as T;
 }
 
-export function apiGet<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return apiRequest<T>(path, { ...init, method: 'GET' });
+export function apiGet<T>(path: string): Promise<T> {
+  return apiRequest<T>(path, { method: 'GET' });
+}
+
+export function apiSend<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  return apiRequest<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 }

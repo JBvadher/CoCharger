@@ -1,30 +1,58 @@
-import { Link } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
+import { ApiError } from '../../api/errors';
+import { login, register, useSession, type Registration } from '../../api/session';
 import Field from '../../components/Field';
-import AuthForm from './AuthForm';
-import styles from './AuthForm.module.css';
+import Form, { text } from '../../components/Form';
+import styles from './AuthPage.module.css';
 import { validateRegister } from './validation';
 
+function readForm(data: FormData): Registration {
+  return {
+    fullName: text(data, 'fullName'),
+    email: text(data, 'email'),
+    password: String(data.get('password')),
+    acceptTerms: data.has('acceptTerms'),
+  };
+}
+
 export default function RegisterPage() {
+  const session = useSession();
+  const navigate = useNavigate();
+
+  if (session.status === 'authenticated') return <Navigate to="/account/profile" replace />;
+
+  async function handleSubmit(data: FormData) {
+    const registration = readForm(data);
+    try {
+      await register(registration);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'EMAIL_ALREADY_REGISTERED') {
+        throw new ApiError(error.status, {
+          code: error.code,
+          message: error.message,
+          fieldErrors: [{ field: 'email', code: error.code, message: 'This email already has an account. Log in instead.' }],
+        });
+      }
+      throw error;
+    }
+    try {
+      await login(registration.email, registration.password);
+    } catch {
+      // The account exists now, so sending this form again could only fail.
+      await navigate('/login', { replace: true, state: { registered: true } });
+    }
+  }
+
   return (
-    <>
+    <div className={`container section ${styles.page}`}>
       <title>Sign up | EVShare</title>
-      <AuthForm
-        title="Create your account"
-        notice="Accounts are not open yet. You can look at this form, but it won’t create an account. One account will let you book chargers and share your own."
+      <h1>Create your account</h1>
+      <p>One account lets you book chargers and share your own.</p>
+      <Form
         submitLabel="Sign up"
-        validate={(data) =>
-          validateRegister({
-            fullName: String(data.get('fullName')).trim(),
-            email: String(data.get('email')).trim(),
-            password: String(data.get('password')),
-            acceptTerms: data.has('acceptTerms'),
-          })
-        }
-        footer={
-          <>
-            Already have an account? <Link to="/login">Log in</Link>
-          </>
-        }
+        pendingLabel="Creating your account…"
+        validate={(data) => validateRegister(readForm(data))}
+        onSubmit={handleSubmit}
       >
         {(errors) => (
           <>
@@ -32,7 +60,7 @@ export default function RegisterPage() {
               {(control) => <input {...control} name="fullName" autoComplete="name" maxLength={100} />}
             </Field>
             <Field label="Email" error={errors.email}>
-              {(control) => <input {...control} type="email" name="email" autoComplete="email" maxLength={254} />}
+              {(control) => <input {...control} type="email" name="email" autoComplete="username" maxLength={254} />}
             </Field>
             <Field label="Password" hint="At least 8 characters, with a letter and a number." error={errors.password}>
               {(control) => <input {...control} type="password" name="password" autoComplete="new-password" />}
@@ -55,7 +83,10 @@ export default function RegisterPage() {
             </div>
           </>
         )}
-      </AuthForm>
-    </>
+      </Form>
+      <p>
+        Already have an account? <Link to="/login">Log in</Link>
+      </p>
+    </div>
   );
 }

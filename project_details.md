@@ -2,7 +2,7 @@
 
 EVShare is a peer-to-peer EV charger sharing and booking marketplace connecting **EV Drivers**, **Charger Hosts** and **Admins** (reference model: https://co-charger.com/).
 
-> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has the public website and unconnected login, registration and Find chargers shells (Prompt 15), but no working login, profile, search or booking. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
+> **Current state (2027-01-01):** Phase 0 (business analysis), Phase 1 (architecture), Phase 2 (project scaffolding), Phase 3 (initial database schema) and the backend foundation (Prompt 6: profiles, MySQL/JPA/Flyway settings, validation, error handling, logging, CORS, health probes, OpenAPI) **authentication and authorization (Prompt 7, backend only)** and **user and profile management (Prompt 8, backend only)** and **EV vehicle management (Prompt 9, backend only)** and **host onboarding (Prompt 10, backend only)** and **charger listing management (Prompt 11, backend only)** and **charger availability management (Prompt 12, backend only)** and **charger discovery (Prompt 13, backend only)** and **booking engine with a payment boundary (Prompt 14, backend only, no real provider)** done. A runnable frontend and backend skeleton exists and Flyway creates the full MySQL schema. Business modules implemented: `auth`, `user` (accounts, profile), `address`, `vehicle`, `connector` (reference list and compatibility), `host` (become a host, onboarding, verification documents, admin review API), `charger` (host listing management, photos, admin listing moderation API, availability rules, blocks, closure, calendar and interval validation), `booking` (holds, pricing, lifecycle, cancellation, jobs), `payment` (gateway boundary, payment and refund ledger) and `storage` / `common/crypto` (file storage, private encrypted files); the frontend has the public website (Prompt 15) and working registration, login, profile, addresses and password change (Prompt 16); Find chargers still shows samples and there are no vehicle, host, booking or admin pages. Sections marked *Planned* describe the agreed target. Nothing here should be read as implemented until the "Implemented functionality" section says so.
 
 ## 1. Requirements documents
 
@@ -111,16 +111,17 @@ CoCharger/
 │   ├── index.html, tsconfig*.json, public/favicon.svg
 │   └── src/
 │       ├── main.tsx
-│       ├── app/ (App, routes, Header, Footer, Logo, NotFoundPage)
-│       ├── components/ (PageHeader, Field, QuestionList)   # only parts used by several pages
+│       ├── app/ (App, routes, guards, PublicLayout, AccountLayout, Header, Footer, Logo, NotFoundPage)
+│       ├── components/ (PageHeader, Field, Form, LoadError, QuestionList)   # only parts used by several pages
 │       ├── features/
 │       │   ├── public/ (Home, BecomeHost, HowItWorks, About, Contact, Faq pages; EarningsExample, StepList, faqs.ts)
 │       │   ├── search/ (FindChargersPage, DayStrip, sampleChargers.ts)
-│       │   └── auth/ (LoginPage, RegisterPage, AuthForm, validation.ts)
+│       │   ├── auth/ (LoginPage, RegisterPage, ChangePasswordPage, LogoutButton, validation.ts)
+│       │   └── account/ (ProfilePage, AddressesPage, AddressForm, api.ts, validation.ts)
 │       ├── lib/formatMoney.ts
-│       ├── api/ (client.ts, errors.ts)
+│       ├── api/ (http.ts, session.ts, client.ts, errors.ts, errorMessage.ts, useApiData.ts)
 │       ├── styles/ (tokens.css, global.css)
-│       └── test/setup.ts
+│       └── test/ (setup.ts, mockApi.ts)
 ├── database/                        # compose.yaml (optional MySQL 8.4), create-database.sql, README
 ├── scripts/                         # check-prerequisites.mjs (cross-platform Node), README
 ├── docs/                            # requirements, rules, journeys, architecture, API conventions,
@@ -134,6 +135,24 @@ CoCharger/
 
 Planned additions: business modules under `backend/src/main/java/com/evshare/<module>/` and `frontend/src/features/<feature>/` (docs/architecture.md §2.2, §3.1); Ubuntu deployment scripts under `scripts/deploy/` (isolated from application code; replaces the `deploy/` folder named in architecture §15.2).
 
+### Frontend session and account pages
+
+| Path | Page | Access | API |
+|---|---|---|---|
+| `/login` | Log in, then the page that was asked for or the profile | Visitors (signed-in users go to the profile) | `POST /auth/login` |
+| `/register` | Create an account, then log in with it | Visitors | `POST /auth/register`, `POST /auth/login` |
+| `/account/profile` (`/account` redirects here) | Email and roles (read-only), name, city, mobile number | `RequireAuth` | `GET /profile`, `PUT /profile`, `PUT /profile/phone` |
+| `/account/addresses` | List, add, edit, delete home and billing addresses | `RequireAuth` | `/addresses` |
+| `/account/password` | Change password; other devices are logged out | `RequireAuth` | `POST /users/me/password` |
+| `/host/*`, `/admin/*` | No pages yet: "no access" without the role, "page not found" with it | `RequireAuth` + `RequireRole` `HOST` / `ADMIN` | – |
+
+- **Layouts:** `PublicLayout` (site header, footer) and `AccountLayout` (account navigation, log out). `app/guards.tsx` holds the guards. They only decide what is shown; the backend authorises every request.
+- **Session** (`api/session.ts`): access token and user in module memory only, never in `localStorage`, `sessionStorage` or a readable cookie. Page load calls `POST /auth/refresh`; the browser sends the `HttpOnly` cookie. States: `loading`, `unavailable` (server unreachable: retry, not login), `anonymous` (with why it ended), `authenticated`.
+- **CSRF:** follows the backend design (`SameSite=Strict`, path-scoped cookie, `Origin` check; all other calls use the `Authorization` header). There is no CSRF token to send. `APP_BASE_URL` must be the address in the browser, otherwise login answers `403 ORIGIN_NOT_ALLOWED`.
+- **Refresh** (`api/client.ts`): any `401` on a signed-in call refreshes once (parallel calls share it) and repeats the call, but never as a different user. A refused refresh ends the session; connection or server errors do not.
+- **Tabs and reloads:** a refresh token works once and reuse ends the session, so login, refresh and logout take a Web Lock shared by all tabs, and these requests use `keepalive` so a reload still receives the new cookie. Logging out tells the other tabs. Web Locks need HTTPS or localhost; on plain HTTP hosts only each single tab is ordered.
+- **Forms** (`components/Form.tsx`): field checks, one submission at a time, progress, success, and server field errors on the matching input (input names equal API field names).
+
 ### Public website (frontend)
 
 | Path | Page | Data |
@@ -142,7 +161,6 @@ Planned additions: business modules under `backend/src/main/java/com/evshare/<mo
 | `/chargers` | Find chargers shell: place, connector and AC/DC filters kept in the URL (`place`, `connectorType`, `chargerType`) | `sampleChargers.ts`, labelled as samples and filtered in the browser; no API call, details page, map or booking |
 | `/become-a-host`, `/how-it-works`, `/about`, `/faq` | Content pages | Static text based on docs/business-rules.md |
 | `/contact` | Opens the visitor's email app with the message filled in | `VITE_SUPPORT_EMAIL`; no contact API |
-| `/login`, `/register` | Form shells with field checks matching BR-ACC-02 | Nothing is sent or stored; the pages say so |
 | anything else | Page not found | – |
 
 - Styling: CSS custom properties in `styles/tokens.css` (deep green `#0b4f3a`, electric green `#2ef08b`, navy `#0b1b2b`, off-white `#f6f8f4`), shared elements in `global.css`, CSS Modules per component. Electric green is used only as a fill or on dark backgrounds because its contrast on white is too low. Font: Archivo, served from our own origin.
@@ -360,5 +378,6 @@ Business endpoints: authentication, users, profile, addresses, host capability, 
 - Charger availability management (Prompt 12, backend): per-listing time zone, weekly operating days with daily start/end (overnight supported), custom intervals, minimum/maximum booking duration, advance booking window and minimum notice (within platform settings), blocked dates and time ranges, holidays, temporary closure, calendar of open hours, interval validation for hosts, admins and signed-in drivers (published listings), admin view and audited replacement; submission now requires weekly availability. Booking creation and payment are not implemented.
 - Charger discovery (Prompt 13, backend): public `GET /api/v1/chargers`, `/search`, `/nearby`, `/{id}` and `/{id}/availability` with filters for place, distance, connector, AC/DC, power, price, date/time, rating and amenities, paging and sorting; only discoverable listings and approximate locations. No migration: uses `ix_chargers_discovery`. Limitations: city names must match the host's spelling (no Bangalore/Bengaluru aliases), no photos in public responses yet, no map-viewport search (FR-SRCH-06), vehicle compatibility filter (FR-SRCH-08) or cancellation policy text (FR-DET-05), and no rate limit on the public endpoints.
 - Booking engine (Prompt 14, backend): quote, hold and booking in one locked transaction, idempotent creation, payment boundary (`PaymentGateway` with a simulated provider for dev/test and a disabled one otherwise), verified confirmation, driver and host cancellation with refunds from the booking's own policy, history and details, hold expiry job, refund retry job, status history. Settings come from `system_settings`; `PAYMENT_PROVIDER` is `fake` in dev/test, `none` elsewhere, and `fake` is refused in prod. Limitations: no real provider, webhooks or reconciliation; no check-in, completion, dispute or admin cancellation endpoints although the statuses exist; no earnings rows or notifications; failed or still-processing refunds need the payment prompt; suspending a user or charger does not cancel bookings; no rate limit on quotes.
+- Authentication and profile management (Prompt 16, frontend): registration, login, logout, session restore and refresh, protected and role-based routes, profile, mobile number, addresses and password change, connected to the existing APIs (see §3 Frontend session and account pages). Known limitations: no pages for the emailed verification and password reset links (`/verify-email`, `/reset-password`), no phone verification or profile photo, no host or admin pages.
 - Public website (Prompt 15, frontend): responsive navigation and footer, landing, Find chargers shell, Become a host, How it works, About, Contact, FAQ, login and registration shells, not-found page (see §3 Public website). Replaces the scaffold home page that showed the backend health. Known limitations: no API connection, no Terms or Privacy pages to link from registration, no map.
 - Project scaffolding (Phase 2): runnable backend skeleton (health endpoint, standard error body, request ids, deny-by-default stateless security, Flyway/JPA wired to MySQL) and frontend skeleton (router, typed API client with error parsing, CSS tokens, home page showing backend health). No business modules.

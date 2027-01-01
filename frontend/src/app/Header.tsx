@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
+import { useSession } from '../api/session';
+import LogoutButton from '../features/auth/LogoutButton';
 import styles from './Header.module.css';
 import Logo from './Logo';
 
@@ -14,6 +16,7 @@ export default function Header() {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const { key } = useLocation();
+  const { status } = useSession();
 
   useEffect(() => setOpen(false), [key]);
 
@@ -55,12 +58,24 @@ export default function Header() {
             </ul>
           </nav>
           <div className={styles.account}>
-            <NavLink to="/login" className={styles.link}>
-              Log in
-            </NavLink>
-            <Link to="/register" className="button">
-              Sign up
-            </Link>
+            {status === 'authenticated' && (
+              <>
+                <NavLink to="/account/profile" className={styles.link}>
+                  My account
+                </NavLink>
+                <LogoutButton />
+              </>
+            )}
+            {(status === 'anonymous' || status === 'unavailable') && (
+              <>
+                <NavLink to="/login" className={styles.link}>
+                  Log in
+                </NavLink>
+                <Link to="/register" className="button">
+                  Sign up
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </div>

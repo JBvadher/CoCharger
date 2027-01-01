@@ -1,0 +1,19 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.success {
+  color: var(--color-green);
+  font-weight: 600;
+}
+
+.success:empty {
+  display: none;
+}

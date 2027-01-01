@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 15)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 16)_
 
 ## Current phase
 
-**Public website (Prompt 15, frontend): complete.** All public pages exist and are responsive. Nothing in the frontend calls the API yet: Find chargers shows labelled sample listings, and login and registration are shells that send nothing. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
+**Frontend authentication and profile management (Prompt 16): complete.** Registration, login, logout, session refresh, protected and role-based routes, profile, addresses and password change work against the backend. Find chargers still shows labelled sample listings. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
 
 ## Completed prompts
 
@@ -360,6 +360,37 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 16 – Frontend authentication and profile management (2027-01-01)
+
+**Scope:** registration, login, logout, refresh, protected and role-based routes, profile view and editing, mobile number, addresses, password change, error handling, separate public and signed-in layouts. No charger discovery.
+
+**Decisions**
+- Access token in memory only; the session is restored from the `HttpOnly` cookie on page load. No CSRF token: the backend relies on `SameSite=Strict`, the cookie path and the `Origin` check.
+- Registration logs the new user in. If only that login fails, the login page says the account is ready.
+- Login, refresh and logout are serialised across tabs (Web Locks) and use `keepalive`, because presenting a used refresh token ends the session. Found in browser testing: without `keepalive`, quick reloads logged the user out.
+- A request is never repeated as a different user; logging out in one tab logs out the others; a failed logout says the user is still logged in.
+- `/host/*` and `/admin/*` are guarded by role but have no pages yet.
+- Editing an address keeps its stored coordinates only while the place is unchanged.
+
+**Files created:** `frontend/src/api/` `session.ts`, `client.ts` (new content), `errorMessage.ts`, `useApiData.ts`, `session.test.ts`; `src/app/` `PublicLayout`, `AccountLayout`, `guards`; `src/components/` `Form`, `LoadError`; `src/features/auth/` `ChangePasswordPage`, `LogoutButton`; `src/features/account/` (`ProfilePage`, `AddressesPage`, `AddressForm`, `api.ts`, `validation.ts`, styles, test); `src/test/mockApi.ts`.
+
+**Files modified:** `src/api/http.ts` (renamed from `client.ts`), `src/app/` `App`, `Header`, `routes`; `src/features/auth/` `LoginPage`, `RegisterPage`, `validation.ts`, `AuthPage.module.css` (renamed), `AuthPages.test.tsx`; `src/styles/global.css`, `src/test/setup.ts`; `README.md`, `docs/architecture.md`, `project_details.md`, `PROJECT_STATUS.md`. **Removed:** `AuthForm.tsx` (replaced by `components/Form`).
+
+**Dependencies added:** none. **APIs:** none added or changed. **Database changes:** none.
+
+**Tests executed (actual results)**
+- `npm test`: **59/59** passed (7 files).
+- `npm run build` (includes the type check): passed; JS 96.1 KB and CSS 5.0 KB gzipped.
+- Chromium against the real backend (dev profile, MySQL 8.4): registration, duplicate email, login, wrong password, reload, profile, phone, addresses, password change (other device logged out, second tab refreshed), logout in two tabs, role routes with the seed accounts, foreign origin refused with 403, simultaneous and repeated quick reloads: all passed. No horizontal overflow at 320, 375 and 820 px.
+- Backend not changed; its tests were not re-run.
+
+**Known limitations**
+- `/verify-email` and `/reset-password` (the addresses in the emailed links) have no pages yet, and the login page has no "forgot password" link.
+- No phone verification, profile photo or language choice.
+- If a reload interrupts a refresh on a very slow connection, the user may still have to log in again.
+- Visitors who are not logged in cause one expected `401` on `/auth/refresh` per page load (visible in the browser console).
+- Checked in Chromium on Linux only.
+
 ### Prompt 15 – Public website and frontend foundation (2027-01-01)
 
 **Scope:** navigation, footer, design tokens, nine public pages/shells, not-found page. No booking, no API connection.
@@ -608,7 +639,7 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend: connect login, registration and Find chargers to the API; profile, vehicles, host onboarding, charger listings, charger details and booking pages are not built yet.
+- Frontend: pages for email verification and password reset links; connect Find chargers to the API; vehicles, host onboarding, charger listings, charger details and booking pages are not built yet.
 - Terms of Service and Privacy Policy texts and pages are needed before registration opens.
 - `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
 - Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
@@ -616,10 +647,14 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 
 ## Next prompt
 
-The recommended next frontend prompt is authentication (second prompt below); it replaces the login and registration shells. The payment integration is the next backend prompt and can run before or after it.
+The recommended next frontend prompt is charger discovery (second prompt below). The payment integration is the next backend prompt and can run before or after it.
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
 
-Pending frontend prompt:
+Next frontend prompt:
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/architecture.md (§2, §5, §12) and docs/api-conventions.md (§8). Phase 4b: frontend authentication only, using the existing backend endpoints (`/api/v1/auth/*`, `/api/v1/me`). Implement in `frontend/src/features/auth/`: typed API functions and DTO types, an `AuthProvider`/`useAuth` context that keeps the access token in memory only, restores the session on page load with `POST /auth/refresh`, refreshes once on `401 TOKEN_EXPIRED` and retries (single-flight, so parallel requests share one refresh), and logs out on refresh failure; pages Login, Register (with terms checkbox; build on the existing `LoginPage`, `RegisterPage`, `AuthForm` and remove their "not open yet" texts), Verify email (reads the token from the URL fragment `#token=`), Resend verification, Forgot password, Reset password (fragment token), Change password; route guards `RequireAuth` and `RequireRole` (ADMIN, HOST) and a header showing the signed-in account with Logout. Show backend error codes (`INVALID_CREDENTIALS`, `LOGIN_LOCKED` with retry time, `EMAIL_ALREADY_REGISTERED`, `PASSWORD_POLICY`, `INVALID_OR_EXPIRED_TOKEN`, `RATE_LIMITED`) as friendly messages. Requests must use `credentials: 'same-origin'`. No profile, host or charger features. Add React Testing Library tests for the context (refresh on load, single-flight refresh, logout) and each page's success and error states; run `npm test`, `npm run typecheck`, `npm run build`, and a manual end-to-end check against the dev backend with the seeded accounts. Update README.md, project_details.md and PROJECT_STATUS.md and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5) and docs/architecture.md (§2, maps). Implement frontend charger discovery using the existing public APIs (`GET /api/v1/chargers`, `/search`, `/nearby`, `/{id}`, `/{id}/availability`, `/public/connector-types`, `/public/amenities`): replace the sample listings on Find chargers with live search, filters, sorting and paging kept in the URL, a map with approximate locations next to the list, and a charger details page with bookable times. Handle loading, error and empty states. Do not implement booking. Add tests, check against the dev backend, update the docs and commit.
+
+Small follow-up that can run at any time:
+
+> Add the frontend pages for the emailed links: `/verify-email` and `/reset-password` (token from the URL fragment `#token=`), "forgot password" on the login page and "send a new confirmation email" on the profile, using the existing `/api/v1/auth/verify-email*` and `/auth/password-reset/*` endpoints. Add tests, update the docs and commit.

@@ -137,16 +137,18 @@ frontend/
 └── src/
     ├── main.tsx                         # bootstrap
     ├── app/
-    │   ├── App.tsx                      # layout shell, providers
+    │   ├── App.tsx                      # session restore, focus and scroll
     │   ├── routes.tsx                   # route table, lazy-loaded areas
-    │   └── guards.tsx                   # RequireAuth, RequireHost, RequireAdmin
+    │   ├── PublicLayout.tsx, AccountLayout.tsx
+    │   └── guards.tsx                   # RequireAuth, RequireRole
     ├── api/
-    │   ├── client.ts                    # fetch wrapper: base URL, auth header,
-    │   │                                #   token refresh, error parsing, idempotency keys
+    │   ├── http.ts                      # fetch wrapper: base URL, headers, error parsing
+    │   ├── session.ts                   # access token in memory, refresh, login, logout
+    │   ├── client.ts                    # calls as the signed-in user, refresh on 401
     │   ├── errors.ts                    # ApiError type (code, message, fieldErrors)
     │   └── types.ts                     # shared DTO types (Money, Page<T>, ...)
-    ├── auth/                            # AuthContext, login/register/reset pages
     ├── features/
+    │   ├── auth/                        # login, register, password change
     │   ├── search/                      # map + list search, filters
     │   ├── charger-details/             # details page, slot picker, quote
     │   ├── booking/                     # checkout, my bookings, cancellation, check-in
@@ -179,7 +181,7 @@ flowchart TB
         Guards["Route guards"]
         Pages["Feature pages"]
         Comp["Shared components"]
-        AuthCtx["AuthContext<br/>(access token in memory,<br/>current user)"]
+        AuthCtx["api/session<br/>(access token in memory,<br/>current user)"]
         Client["api/client.ts"]
     end
     Routes --> Guards --> Pages
@@ -712,7 +714,7 @@ sequenceDiagram
 | Protocol | HTTPS, REST, JSON (`application/json; charset=utf-8`); multipart only for photo upload. |
 | Base path | `/api/v1` on the same origin as the SPA (Nginx in prod, Vite proxy in dev). |
 | Auth | `Authorization: Bearer <accessToken>`; refresh cookie only on `/api/v1/auth/*`. |
-| Client | `api/client.ts`: adds auth header and `X-Request-Id`, transparently refreshes once on `401 TOKEN_EXPIRED`, parses the standard error body into `ApiError`, generates `Idempotency-Key` for create-booking/payment calls. |
+| Client | `api/client.ts`: adds auth header and `X-Request-Id`, transparently refreshes once on `401`, parses the standard error body into `ApiError`, generates `Idempotency-Key` for create-booking/payment calls. |
 | Contract | Springdoc OpenAPI generates `/api/v1/openapi.json` (enabled in dev, disabled or admin-protected in prod) (NFR-25). TypeScript DTO types are written by hand in each feature `api.ts` and kept in step with the OpenAPI document; code generation can be added later if drift becomes a problem. |
 | Real-time | None in MVP. The booking page polls `GET /bookings/{ref}` every 3 s (max 2 min) after checkout until `CONFIRMED`; no WebSockets. |
 | Full details | [api-conventions.md](api-conventions.md): versioning, URL design, pagination, money/time formats, error format, status codes, idempotency, rate limits. |
