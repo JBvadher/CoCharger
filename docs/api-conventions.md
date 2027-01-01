@@ -74,8 +74,9 @@ Illustrative only – the full list is produced per module during implementation
 | `GET /admin/hosts`, `GET /admin/hosts/{id}`, `GET /admin/hosts/{id}/verifications/{vid}/document`, `POST /admin/hosts/{id}/start-review\|approve\|reject\|suspend\|reinstate` | Admin host verification (implemented, Prompt 10; API only) | FR-HOST-05, FR-ADM |
 | `GET/POST /vehicles`, `GET/PUT/DELETE /vehicles/{id}`, `POST /vehicles/{id}/set-default` | Vehicles (implemented, Prompt 9; `PUT` = full replacement like addresses) | FR-VEH |
 | `GET /public/connector-types` | Connector type reference list (implemented, Prompt 9) | FR-VEH-01, FR-CHG |
-| `GET /public/chargers?lat=&lng=&radiusKm=&...` | Search | FR-SRCH |
-| `GET /public/chargers/{id}`, `GET /public/chargers/{id}/slots?date=`, `GET /public/chargers/{id}/reviews` | Details | FR-DET |
+| `GET /chargers`, `GET /chargers/search`, `GET /chargers/nearby?latitude=&longitude=&radiusKm=&...` | Public search (implemented, Prompt 13) | FR-SRCH |
+| `GET /chargers/{id}`, `GET /chargers/{id}/availability?from=&days=` | Public details and bookable starts (implemented, Prompt 13) | FR-DET |
+| `GET /public/chargers/{id}/reviews` | Reviews (planned) | FR-DET-06 |
 | `GET /public/geo/search?q=` | Place search (backend-proxied geocoding) | FR-SRCH-01 |
 | `POST /bookings/quote`, `POST /bookings`, `GET /bookings`, `GET /bookings/{ref}` | Booking | FR-BOOK |
 | `POST /bookings/{ref}/payment`, `POST /bookings/{ref}/payment/verify` | Payment | FR-PAY |
@@ -184,7 +185,7 @@ Responses that contain booking or slot times also contain the charger's `timeZon
 | Kind | Format |
 |---|---|
 | Ids | JSON numbers for internal ids (`"id": 42`); booking `reference` string |
-| Coordinates | JSON numbers with up to 6 decimals: `{ "lat": 19.076012, "lng": 72.877655 }`. Public endpoints return only `approximateLocation` (obfuscated) – never exact coordinates (BR-PRIV) |
+| Coordinates | JSON numbers with up to 6 decimals: `{ "latitude": 19.076012, "longitude": 72.877655 }`. Public endpoints return only `approximateLocation` (obfuscated, with `radiusMeters`) – never exact coordinates (BR-PRIV) |
 | Booleans | `true`/`false`, never strings |
 | Email | Normalised to lowercase by the backend |
 | Phone | E.164 string, e.g. `"+919812345678"` |
@@ -243,7 +244,7 @@ Enforced by a small in-memory fixed-window limiter in the backend (single instan
 
 ## 12. Privacy rules for responses
 
-- Public and Driver-facing charger representations **do not have** `addressLine1`, `addressLine2`, `postalCode` (exact), `lat`/`lng` (exact), `accessInstructions` or host phone fields at all; they are separate DTO classes, not null-filtered versions of one class.
+- Public and Driver-facing charger representations **do not have** `addressLine1`, `addressLine2`, `pinCode`, exact `latitude`/`longitude`, `accessInstructions` or host phone fields at all; they are separate DTO classes, not null-filtered versions of one class.
 - Exact location fields appear only in: Host's own charger responses, Admin responses, and `GET /bookings/{ref}` for the Driver when BR-PRIV-01 allows.
 - Integration tests assert absence of these JSON keys for public and unauthorised callers (E29).
 

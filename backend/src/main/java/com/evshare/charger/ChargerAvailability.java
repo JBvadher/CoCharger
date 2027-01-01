@@ -62,6 +62,10 @@ record ChargerAvailability(ZoneId zone, List<WeeklyWindow> windows, BookingRules
     record Problem(Violation code, String message) {
     }
 
+    /** A bookable start and the longest booking that fits from there. */
+    record Slot(Instant start, int maxDurationMinutes) {
+    }
+
     /**
      * Every rule {@code [start, end)} breaks, in a fixed order (empty = bookable as far as the
      * schedule goes). Does not check the listing status; the caller adds that.
@@ -139,6 +143,46 @@ record ChargerAvailability(ZoneId zone, List<WeeklyWindow> windows, BookingRules
         if (closure != null) {
             closed.add(closure);
         }
+        return merge(subtract(open, closed));
+    }
+
+    /**
+     * Bookable starts on one local date, every 30 minutes: inside the free time (open intervals
+     * minus bookings, continuing into the next date), with room for the shortest booking, after
+     * the minimum notice and within the advance window. Every returned start passes {@link #check}
+     * for each allowed duration up to {@link Slot#maxDurationMinutes()}.
+     */
+    List<Slot> slots(LocalDate date, Instant now) {
+        List<Interval> open = new ArrayList<>(openIntervals(date));
+        open.addAll(openIntervals(date.plusDays(1)));
+        List<Interval> free = subtract(merge(open), occupied);
+        Instant earliest = now.plus(Duration.ofMinutes(rules.minNoticeMinutes()));
+        Instant latest = now.plus(Duration.ofDays(rules.advanceBookingDays()));
+        List<Slot> slots = new ArrayList<>();
+        for (int minute = 0; minute < WeeklyWindow.DAY_MINUTES; minute += WeeklyWindow.SLOT_MINUTES) {
+            LocalDateTime local = date.atTime(LocalTime.ofSecondOfDay(minute * 60L));
+            Instant start = local.atZone(zone).toInstant();
+            if (!start.atZone(zone).toLocalDateTime().equals(local)) {
+                continue; // skipped by a daylight saving change
+            }
+            if (start.isBefore(earliest) || start.isAfter(latest)) {
+                continue;
+            }
+            for (Interval f : free) {
+                if (start.isBefore(f.start()) || !start.isBefore(f.end())) {
+                    continue;
+                }
+                long room = Math.min(Duration.between(start, f.end()).toMinutes(), rules.maxDurationMinutes());
+                int longest = (int) (room - room % WeeklyWindow.SLOT_MINUTES);
+                if (longest >= rules.minDurationMinutes()) {
+                    slots.add(new Slot(start, longest));
+                }
+            }
+        }
+        return slots;
+    }
+
+    private static List<Interval> subtract(List<Interval> open, List<Interval> closed) {
         for (Interval c : closed) {
             List<Interval> next = new ArrayList<>();
             for (Interval o : open) {
@@ -155,6 +199,12 @@ record ChargerAvailability(ZoneId zone, List<WeeklyWindow> windows, BookingRules
             }
             open = next;
         }
+        return open;
+    }
+
+    /** Sorts and joins intervals that touch. */
+    private static List<Interval> merge(List<Interval> intervals) {
+        List<Interval> open = new ArrayList<>(intervals);
         open.sort(Comparator.comparing(Interval::start));
         List<Interval> merged = new ArrayList<>();
         for (Interval o : open) {

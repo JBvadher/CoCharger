@@ -174,6 +174,9 @@ public class GlobalExceptionHandler {
     }
 
     private static ErrorResponse.FieldErrorItem toItem(FieldError fe) {
+        if (fe.isBindingFailure()) { // query parameter of the wrong type; the default message names Java classes
+            return new ErrorResponse.FieldErrorItem(fe.getField(), "INVALID_FORMAT", "Value has an invalid format.");
+        }
         String code = fe.getCode() == null ? "INVALID" : toErrorCode(fe.getCode());
         String message = fe.getDefaultMessage() == null ? "Invalid value." : fe.getDefaultMessage();
         return new ErrorResponse.FieldErrorItem(fe.getField(), code, message);

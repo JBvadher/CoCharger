@@ -32,7 +32,12 @@ class PlatformBookingSettings {
 
     /** A listing's effective rules: its own values, kept inside the current platform limits. */
     BookingRules effective(Charger c) {
-        return effective(platform(), c.getMinBookingMinutes(), c.getMaxBookingMinutes(), c.getAdvanceBookingDays(),
+        return effective(platform(), c);
+    }
+
+    /** As above with platform limits that were already read (for many listings at once). */
+    static BookingRules effective(BookingRules platform, Charger c) {
+        return effective(platform, c.getMinBookingMinutes(), c.getMaxBookingMinutes(), c.getAdvanceBookingDays(),
                 c.getMinNoticeMinutes());
     }
 
@@ -46,7 +51,8 @@ class PlatformBookingSettings {
         return new BookingRules(effectiveMin, effectiveMax, effectiveDays, effectiveNotice);
     }
 
-    private int setting(String key, int fallback) {
+    /** Integer setting, or {@code fallback} when the row is missing or not a positive number. */
+    int setting(String key, int fallback) {
         try {
             String value = jdbc.query("SELECT setting_value FROM system_settings WHERE setting_key = ?",
                     rs -> rs.next() ? rs.getString(1) : null, key);

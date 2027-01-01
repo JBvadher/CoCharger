@@ -81,6 +81,10 @@ class BlockedPeriod {
         return id;
     }
 
+    Long getChargerId() {
+        return chargerId;
+    }
+
     BlockType getType() {
         return type;
     }

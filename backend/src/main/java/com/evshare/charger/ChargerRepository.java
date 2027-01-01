@@ -36,15 +36,21 @@ interface ChargerRepository extends JpaRepository<Charger, Long> {
     long countActiveBookings(@Param("chargerId") long chargerId, @Param("now") Instant now);
 
     /**
-     * Discoverable listing (BR-CHG-07): PUBLISHED, its host VERIFIED and the host's account
-     * ACTIVE. Returns 1 or 0.
+     * The one definition of a discoverable listing (BR-CHG-07), also used by public search:
+     * PUBLISHED (so approved), its host VERIFIED and the host's account ACTIVE. Aliases:
+     * {@code c} charger, {@code h} host profile, {@code u} host user. {@code published} always
+     * equals the status; naming it lets MySQL use ix_chargers_discovery.
      */
-    @Query(value = """
-            SELECT COUNT(*) FROM chargers c
-              JOIN host_profiles h ON h.id = c.host_profile_id
-              JOIN users u ON u.id = h.user_id
-             WHERE c.id = :chargerId AND c.status = 'PUBLISHED' AND h.status = 'VERIFIED'
-               AND u.status = 'ACTIVE'""", nativeQuery = true)
+    String DISCOVERABLE_FROM = """
+             FROM chargers c
+             JOIN host_profiles h ON h.id = c.host_profile_id AND h.status = 'VERIFIED'
+             JOIN users u ON u.id = h.user_id AND u.status = 'ACTIVE'
+            """;
+    String DISCOVERABLE_WHERE = " WHERE c.status = 'PUBLISHED' AND c.published = TRUE ";
+
+    /** Returns 1 when the listing is discoverable, otherwise 0. */
+    @Query(value = "SELECT COUNT(*) " + DISCOVERABLE_FROM + DISCOVERABLE_WHERE + "AND c.id = :chargerId",
+            nativeQuery = true)
     long countDiscoverable(@Param("chargerId") long chargerId);
 
     default boolean isDiscoverable(long chargerId) {

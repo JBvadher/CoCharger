@@ -449,7 +449,7 @@ A user is never "only a host": one account holds any combination of roles (e.g. 
 | 2. Capability checks in services | Explicit guard calls such as `requireVerified(user)` | Unverified user booking → 403 `EMAIL_NOT_VERIFIED` (FR-AUTH-08) |
 | 3. Ownership checks in services | Every query for a user-owned resource is **scoped by owner in the repository query** (`findByIdAndHostId`, `findByReferenceAndDriverId`). A miss returns 404 `NOT_FOUND` (not 403) so existence is not leaked | Host A cannot read Host B's charger (NFR-04) |
 
-**Field-level privacy** (BR-PRIV) is enforced by **separate response DTOs**: `PublicChargerResponse` has no address or exact coordinates fields at all; `HostChargerResponse` and `BookingDetailsResponse` include them only when the BR-PRIV-01 condition holds. Contract tests assert those fields are absent (E29).
+**Field-level privacy** (BR-PRIV) is enforced by **separate response DTOs**: `PublicChargerSummary`/`PublicChargerDetail` have no address or exact coordinates fields at all; `HostChargerResponse` and `BookingDetailsResponse` include them only when the BR-PRIV-01 condition holds. Contract tests assert those fields are absent (E29).
 
 Admin write actions go through services that write an `audit_logs` row in the same transaction (BR-ADM-01).
 
@@ -470,7 +470,7 @@ sequenceDiagram
     participant PG as PaymentGateway
     participant P as Provider
 
-    B->>BK: GET /public/chargers/{id}/slots?date=
+    B->>BK: GET /chargers/{id}/availability?from=
     BK-->>B: free start times (computed server-side)
     B->>BK: POST /bookings/quote {chargerId, vehicleId, startAt, durationMinutes}
     BK-->>B: {total, currency, breakdown} (no DB write)
@@ -586,7 +586,7 @@ stateDiagram-v2
 
 ### 7.5 Slot calculation (read side)
 
-`GET /public/chargers/{id}/slots?date=YYYY-MM-DD` (date in charger time zone): the `search` module expands weekly windows for that local date into UTC instants with `java.time.ZoneId` rules (DST-safe), subtracts blocks and active bookings, applies lead time and horizon, and returns 30-minute start times with the maximum bookable duration for each. No locks; results are advisory (E33).
+`GET /chargers/{id}/availability?from=YYYY-MM-DD&days=` (implemented; dates in charger time zone): `ChargerAvailability.slots` expands weekly windows for that local date into UTC instants with `java.time.ZoneId` rules (DST-safe), subtracts blocks and active bookings, applies lead time and horizon, and returns 30-minute start times with the maximum bookable duration for each. No locks; results are advisory (E33).
 
 ---
 
@@ -698,8 +698,8 @@ sequenceDiagram
 | Host pin confirmation | Host places or drags the pin on the map (FR-CHG-03); the backend validates ranges and stores exact `lat/lng`. |
 | Time zone of a charger | Derived from coordinates by the geocoding response where available, otherwise defaulted from `DEFAULT_TIME_ZONE` (e.g. `Asia/Kolkata`) and editable by Admin (FR-AVL-03). No extra time-zone service. |
 | Location privacy | On creation (and on material location change) the backend generates a random bearing and distance of 200–500 m once and stores `public_lat/public_lng` (BR-PRIV-02). Public APIs expose only public coordinates and locality; the map shows a circle, not a pin. |
-| Spatial search | No spatial extension. Query: bounding box on indexed `public_lat`/`public_lng` (radius converted to degree deltas, longitude delta scaled by `cos(lat)`), then exact Haversine distance computed in SQL for filtering and sorting, limit/offset paging (FR-SRCH-01..07). With the composite index from §4.3 this meets NFR-13 for 10,000 chargers. MySQL `POINT SRID 4326` + spatial index is the documented upgrade if data grows by orders of magnitude. |
-| Availability filter | Applied after the geographic filter on the candidate page by the same slot logic as §7.5 (only for chargers in the result set). |
+| Spatial search | Implemented in `ChargerDiscoveryService`: bounding box on the indexed `public_latitude`/`public_longitude` (`ix_chargers_discovery`), then MySQL `ST_Distance_Sphere` for the radius, the returned distance and sorting; limit/offset paging (FR-SRCH-01..04, 07). A `POINT SRID 4326` column with a spatial index is the upgrade if data grows by orders of magnitude. |
+| Availability filter | Applied in Java (`AvailabilityService.filterBookable`, same rules as §7.5) to every listing that passed the SQL filters, before paging, so totals and pages are correct. Listings without a window on that weekday are dropped in SQL first. |
 
 ---
 

@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 12)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 13)_
 
 ## Current phase
 
-**Charger availability management (Prompt 12, backend): complete.** On top of Prompts 7–11 (auth, users, profile, addresses, vehicles, host onboarding, charger listings): hosts configure per listing a time zone (default Asia/Kolkata), weekly operating days with daily start/end times, custom availability intervals, minimum/maximum booking duration, advance booking window and minimum booking notice; they block dates or time ranges, add holidays, close a listing temporarily, view a calendar of open hours and validate requested intervals. Admins read and replace availability; signed-in drivers can validate an interval on a published listing. Submitting a listing now needs a weekly availability window. Implemented and tested against MySQL. Still no frontend pages, no public discovery/search, no slot listing, booking creation, booking confirmation or payment.
+**Charger discovery (Prompt 13, backend): complete.** Visitors can search published chargers by place, distance, connector, AC/DC, power, price, date and time, rating and amenities, open public details and see bookable start times, all with approximate locations only. Built on Prompts 7–12 (auth, users, vehicles, host onboarding, listings, availability). Still no frontend pages beyond the skeleton, and no booking or payment.
 
 ## Completed prompts
 
@@ -360,6 +360,35 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 13 – Charger discovery APIs (2027-01-01)
+
+**Scope:** public search by city, area, PIN code, coordinates, radius, distance, connector, AC/DC, capacity, price, date, time, rating and amenities; paging and sorting; approximate locations; only approved and published chargers; search and authorization tests.
+
+**Decisions**
+- Public without sign-in (FR-SRCH-01), at `/api/v1/chargers…` as requested instead of the earlier planned `/public/chargers`. `/chargers` and `/chargers/search` are the same search, so no filter is ever silently ignored; `/nearby` requires coordinates.
+- Geography: the existing index on the public coordinates plus MySQL `ST_Distance_Sphere`; no migration.
+- All listings, not only residential ones, show the stored approximate point (200–500 m off); distance and sorting use it too.
+- Availability is filtered before paging so totals are right; without `durationMinutes` the listing's shortest booking is used.
+- Listings that are not discoverable answer `404` to everyone here.
+
+**APIs added:** `GET /api/v1/chargers`, `/chargers/search`, `/chargers/nearby`, `/chargers/{id}`, `/chargers/{id}/availability`. **Changed:** query parameters of a wrong type now return field code `INVALID_FORMAT` without Java class names.
+
+**Files created:** `charger/` `ChargerDiscoveryController`, `ChargerDiscoveryService`, `ChargerSearchRequest`, `PublicChargerSummary`, `PublicChargerDetail`, `PublicAvailabilityResponse`; tests `ChargerDiscoveryIT`, `ChargerDiscoveryWebMvcTest`.
+
+**Files modified:** `charger/` `ChargerAvailability` (slots), `AvailabilityService` (public slots, batch filter), `AvailabilityRule`, `AvailabilityRuleRepository`, `BlockedPeriod`, `BlockedPeriodRepository`, `ChargerRepository`, `PlatformBookingSettings`; `security/SecurityConfig`; `common/error/GlobalExceptionHandler`; `ChargerAvailabilityTest`; `README.md`, `project_details.md`, `PROJECT_STATUS.md`, `docs/architecture.md`, `docs/api-conventions.md`.
+
+**Dependencies:** none. **Database changes:** none.
+
+**Tests executed (actual results)**
+- `./mvnw verify -DforkCount=3` (Linux, Docker, MySQL 8.4): BUILD SUCCESS, unit/slice **363/363**, integration **142/142** (new: ChargerDiscoveryIT 55, ChargerDiscoveryWebMvcTest 14, ChargerAvailabilityTest slots 2).
+- Speed, one client, 10,000 generated chargers (temporary test, not committed), slowest of 6 calls: 10 km search 44 ms, 50 km sorted by price 79 ms, browse all 238 ms, availability over all 10,000 555 ms. Not measured with 100 concurrent users (NFR-13).
+- Frontend not touched; not re-run.
+
+**Known limitations**
+- City must match the host's spelling (no Bangalore/Bengaluru alias).
+- Public responses have no photos yet (photo files are still served only to owner and admins).
+- No map-viewport search (FR-SRCH-06), vehicle compatibility filter (FR-SRCH-08), cancellation policy text (FR-DET-05), or rate limit on the public endpoints.
+
 ### Prompt 12 – Charger availability management (2026-12-07)
 
 **Scope:** host configuration of weekly operating days, daily start and end time, custom availability intervals, blocked dates, holidays, temporary closure, minimum and maximum booking duration, advance booking window and minimum booking notice; APIs to create, update and view availability rules, block and unblock dates and validate requested intervals; correct time zone conversion with Asia/Kolkata as the default and a configurable time zone per listing; comprehensive interval validation tests. No payment or booking confirmation. Built on branch `claude/project-thread-pf2r8j` (Prompt 11), committed on `claude/project-thread-bxl5t0`, reusing the V3 tables `availability_rules` and `charger_blocked_periods`, `chargers.time_zone` and the platform settings in `system_settings`.
@@ -521,14 +550,14 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
 - Frontend pages for auth, profile, vehicles, host onboarding and charger listings are not built yet.
-- Public discovery/search, slot listing and booking, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
+- Booking, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The frontend authentication prompt below (written after Prompt 10) is still pending. With listings and availability in place, the recommended next backend prompt is charger discovery; run the frontend auth prompt before or after it.
+The recommended next backend prompt is booking. The frontend authentication prompt below is still pending and can run before or after it.
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-requirements.md (FR-SRCH, FR-DET), docs/business-rules.md (BR-CHG-07, BR-PRIV) and docs/architecture.md (§11 maps, §7.5 availability filter). Implement public charger discovery (backend): `GET /api/v1/public/chargers` search by latitude/longitude and radius (settings `search.default_radius_km`, `search.max_radius_km`), optional connector type, charger type, minimum power, amenities, maximum hourly price and an optional time interval (reuse `ChargerAvailability`/`AvailabilityService` checks without locks), sorted by distance with paging; `GET /api/v1/public/chargers/{id}` detail with public fields only (obfuscated coordinates, locality/city, no exact address or access instructions), photos via a public photo endpoint, price, amenities, time zone and weekly windows; and `GET /api/v1/public/chargers/{id}/availability/slots?date=` listing bookable 30-minute start times for a local date (windows, blocks, closure, notice, advance window, existing bookings). Only discoverable listings (PUBLISHED, VERIFIED host, ACTIVE account). Add unit tests and a MySQL integration test, update docs and PROJECT_STATUS.md, and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-requirements.md (FR-BOOK), docs/business-rules.md (BR-BOOK, BR-PAY-01/02) and docs/architecture.md (§7). Implement booking creation (backend, no payment yet): `POST /api/v1/bookings/quote` and `POST /api/v1/bookings` with a required `Idempotency-Key`, server-calculated price, vehicle and connector compatibility, no booking of one's own charger, `AvailabilityService` rules re-checked under the charger row lock, a 10-minute payment hold with an expiry job, `GET /api/v1/bookings` and `GET /api/v1/bookings/{reference}` for the driver. Add concurrency tests against MySQL, update the docs and commit.
 
 Pending frontend prompt:
 

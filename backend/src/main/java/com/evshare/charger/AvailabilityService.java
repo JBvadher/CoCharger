@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -19,9 +20,12 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.jdbc.core.JdbcTemplate;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +47,8 @@ class AvailabilityService {
     static final int MAX_ACTIVE_BLOCKS = 100;
     static final int MAX_BLOCK_DAYS = 366;
     static final int MAX_CALENDAR_DAYS = 31;
+    /** Listings loaded per round by {@link #filterBookable}. */
+    private static final int FILTER_BATCH = 500;
     private static final Instant FAR_FUTURE = Instant.parse("9999-01-01T00:00:00Z");
 
     private final ChargerRepository chargers;
@@ -51,12 +57,12 @@ class AvailabilityService {
     private final PlatformBookingSettings settings;
     private final HostDirectory hosts;
     private final AuditLogService audit;
-    private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate jdbc;
     private final Clock clock;
 
     AvailabilityService(ChargerRepository chargers, AvailabilityRuleRepository rules, BlockedPeriodRepository blocks,
                         PlatformBookingSettings settings, HostDirectory hosts, AuditLogService audit,
-                        JdbcTemplate jdbc, Clock clock) {
+                        NamedParameterJdbcTemplate jdbc, Clock clock) {
         this.chargers = chargers;
         this.rules = rules;
         this.blocks = blocks;
@@ -231,6 +237,95 @@ class AvailabilityService {
         return check(load(chargerId, false), request);
     }
 
+    // ------------------------------------------------------------ public discovery
+
+    /**
+     * Bookable start times of a discoverable listing per local date (FR-DET-03): bookings, blocks,
+     * the closure, notice and advance window are applied, but no reasons or booking details are
+     * shown. Anything not discoverable is {@code 404}.
+     */
+    @Transactional(readOnly = true)
+    PublicAvailabilityResponse publicSlots(long chargerId, LocalDate from, int days) {
+        if (!chargers.isDiscoverable(chargerId)) {
+            throw ChargerListingService.notFound();
+        }
+        Charger charger = load(chargerId, false);
+        ZoneId zone = zoneOf(charger);
+        LocalDate first = from == null ? LocalDate.now(clock.withZone(zone)) : requireNearDate(from, "from");
+        Instant now = clock.instant();
+        // Slots of the last date may run into the following day.
+        ChargerAvailability availability = availability(charger, first.atStartOfDay(zone).toInstant(),
+                first.plusDays(days + 1L).atStartOfDay(zone).toInstant(), true);
+        List<PublicAvailabilityResponse.Day> result = new ArrayList<>();
+        for (LocalDate date = first; date.isBefore(first.plusDays(days)); date = date.plusDays(1)) {
+            result.add(new PublicAvailabilityResponse.Day(date, date.getDayOfWeek(),
+                    availability.slots(date, now).stream().map(s -> new PublicAvailabilityResponse.Slot(s.start(),
+                            local(s.start(), zone), s.maxDurationMinutes())).toList()));
+        }
+        return new PublicAvailabilityResponse(charger.getId(), zone.getId(), availability.rules(), result);
+    }
+
+    /**
+     * Search filter: the given listings (order kept) that can be booked on {@code date}, in each
+     * listing's own time zone. With {@code time} the booking must start then, otherwise any start
+     * on the date counts. Without {@code durationMinutes} the listing's shortest booking is used.
+     */
+    @Transactional(readOnly = true)
+    List<Long> filterBookable(List<Long> chargerIds, LocalDate date, LocalTime time, Integer durationMinutes) {
+        BookingRules platform = settings.platform();
+        Instant now = clock.instant();
+        // Wide enough for the date and the day after it in every time zone.
+        Instant from = date.minusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant to = date.plusDays(3).atStartOfDay(ZoneOffset.UTC).toInstant();
+        List<Long> bookable = new ArrayList<>();
+        for (int i = 0; i < chargerIds.size(); i += FILTER_BATCH) {
+            List<Long> ids = chargerIds.subList(i, Math.min(i + FILTER_BATCH, chargerIds.size()));
+            Map<Long, Charger> listings = chargers.findAllById(ids).stream()
+                    .collect(Collectors.toMap(Charger::getId, Function.identity()));
+            Map<Long, List<WeeklyWindow>> windows = rules.findByChargerIdIn(ids).stream().collect(Collectors.groupingBy(
+                    AvailabilityRule::getChargerId, Collectors.mapping(AvailabilityRule::toWindow, Collectors.toList())));
+            Map<Long, List<ChargerAvailability.Block>> blocked = blocks.findOverlappingIn(ids, from, to).stream()
+                    .collect(Collectors.groupingBy(BlockedPeriod::getChargerId,
+                            Collectors.mapping(AvailabilityService::scheduleBlock, Collectors.toList())));
+            Map<Long, List<ChargerAvailability.Interval>> booked = occupied(ids, from, to);
+            for (Long id : ids) {
+                Charger c = listings.get(id);
+                if (c == null) {
+                    continue;
+                }
+                ChargerAvailability availability = new ChargerAvailability(zoneOf(c),
+                        windows.getOrDefault(id, List.of()), PlatformBookingSettings.effective(platform, c),
+                        blocked.getOrDefault(id, List.of()), closure(c), booked.getOrDefault(id, List.of()));
+                if (isBookable(availability, date, time, durationMinutes, now)) {
+                    bookable.add(id);
+                }
+            }
+        }
+        return bookable;
+    }
+
+    private static boolean isBookable(ChargerAvailability a, LocalDate date, LocalTime time, Integer durationMinutes,
+                                      Instant now) {
+        int duration = durationMinutes == null ? a.rules().minDurationMinutes() : durationMinutes;
+        if (time == null) {
+            return duration >= a.rules().minDurationMinutes()
+                    && a.slots(date, now).stream().anyMatch(s -> s.maxDurationMinutes() >= duration);
+        }
+        LocalDateTime local = date.atTime(time);
+        Instant start = local.atZone(a.zone()).toInstant();
+        return local(start, a.zone()).equals(local)
+                && a.check(start, start.plus(Duration.ofMinutes(duration)), now).isEmpty();
+    }
+
+    /** Keeps public date parameters inside a range that every later calculation can handle. */
+    LocalDate requireNearDate(LocalDate date, String field) {
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        if (date.isBefore(today.minusDays(MAX_BLOCK_DAYS)) || date.isAfter(today.plusDays(MAX_BLOCK_DAYS))) {
+            throw ApiException.invalidField(field, "INVALID_RANGE", "The date must be within a year of today.");
+        }
+        return date;
+    }
+
     // ------------------------------------------------------------ shared with listing submission
 
     boolean hasWeeklyWindows(long chargerId) {
@@ -357,9 +452,7 @@ class AvailabilityService {
         List<WeeklyWindow> windows = rules.findByChargerId(charger.getId()).stream().map(AvailabilityRule::toWindow)
                 .sorted(WeeklyWindow.ORDER).toList();
         List<ChargerAvailability.Block> blocked = blocks.findOverlapping(charger.getId(), from, to).stream()
-                .map(b -> new ChargerAvailability.Block(b.getId(), b.getType(), b.getStartAt(), b.getEndAt(),
-                        b.getReason()))
-                .toList();
+                .map(AvailabilityService::scheduleBlock).toList();
         List<ChargerAvailability.Interval> occupied = withBookings ? occupied(charger.getId(), from, to) : List.of();
         return new ChargerAvailability(zoneOf(charger), windows, settings.effective(charger), blocked,
                 closure(charger), occupied);
@@ -400,19 +493,31 @@ class AvailabilityService {
      * PENDING_PAYMENT with an unexpired hold (architecture §7.3).
      */
     private List<ChargerAvailability.Interval> occupied(long chargerId, Instant from, Instant to) {
-        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-        return jdbc.query("""
-                SELECT b.start_at, b.end_at FROM bookings b
-                 WHERE b.charger_id = ? AND b.start_at < ? AND b.end_at > ?
+        return occupied(List.of(chargerId), from, to).getOrDefault(chargerId, List.of());
+    }
+
+    private Map<Long, List<ChargerAvailability.Interval>> occupied(List<Long> chargerIds, Instant from, Instant to) {
+        Map<Long, List<ChargerAvailability.Interval>> result = new HashMap<>();
+        jdbc.query("""
+                SELECT b.charger_id, b.start_at, b.end_at FROM bookings b
+                 WHERE b.charger_id IN (:ids) AND b.start_at < :to AND b.end_at > :from
                    AND (b.status IN ('CONFIRMED', 'IN_PROGRESS')
                         OR (b.status = 'PENDING_PAYMENT' AND EXISTS (SELECT 1 FROM booking_holds h
-                             WHERE h.booking_id = b.id AND h.released_at IS NULL AND h.expires_at > ?)))
+                             WHERE h.booking_id = b.id AND h.released_at IS NULL AND h.expires_at > :now)))
                  ORDER BY b.start_at""",
-                (rs, i) -> new ChargerAvailability.Interval(
-                        rs.getObject(1, LocalDateTime.class).toInstant(ZoneOffset.UTC),
-                        rs.getObject(2, LocalDateTime.class).toInstant(ZoneOffset.UTC)),
-                chargerId, LocalDateTime.ofInstant(to, ZoneOffset.UTC), LocalDateTime.ofInstant(from, ZoneOffset.UTC),
-                now);
+                Map.of("ids", chargerIds, "to", LocalDateTime.ofInstant(to, ZoneOffset.UTC),
+                        "from", LocalDateTime.ofInstant(from, ZoneOffset.UTC),
+                        "now", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)),
+                rs -> {
+                    result.computeIfAbsent(rs.getLong(1), id -> new ArrayList<>()).add(new ChargerAvailability.Interval(
+                            rs.getObject(2, LocalDateTime.class).toInstant(ZoneOffset.UTC),
+                            rs.getObject(3, LocalDateTime.class).toInstant(ZoneOffset.UTC)));
+                });
+        return result;
+    }
+
+    private static ChargerAvailability.Block scheduleBlock(BlockedPeriod b) {
+        return new ChargerAvailability.Block(b.getId(), b.getType(), b.getStartAt(), b.getEndAt(), b.getReason());
     }
 
     private void requireNoBookings(Charger charger, Instant from, Instant to, Instant now) {

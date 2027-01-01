@@ -14,6 +14,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Nested;
@@ -345,6 +347,53 @@ class ChargerAvailabilityTest {
                     .openIntervals(LocalDate.parse("2026-12-10"))).isEmpty();
             assertThat(new ChargerAvailability(IST, WINDOWS, RULES, List.of(), new Interval(NOW, null), List.of())
                     .openIntervals(LocalDate.parse("2027-01-04"))).isEmpty();
+        }
+    }
+
+    @Nested
+    class Slots {
+
+        /** Slots and the booking check must agree: same starts, and the longest duration is really the longest. */
+        private void assertMatchesCheck(ChargerAvailability a, LocalDate date, Instant now) {
+            Map<Instant, Integer> expected = new LinkedHashMap<>();
+            for (Instant t = date.atStartOfDay(a.zone()).toInstant();
+                    t.isBefore(date.plusDays(1).atStartOfDay(a.zone()).toInstant()); t = t.plusSeconds(1800)) {
+                for (int d = a.rules().minDurationMinutes(); d <= a.rules().maxDurationMinutes(); d += 30) {
+                    if (a.check(t, t.plusSeconds(d * 60L), now).isEmpty()) {
+                        expected.put(t, d);
+                    }
+                }
+            }
+            Map<Instant, Integer> actual = new LinkedHashMap<>();
+            a.slots(date, now).forEach(s -> actual.put(s.start(), s.maxDurationMinutes()));
+            assertThat(actual).as("%s %s", a.zone(), date).isEqualTo(expected);
+        }
+
+        @Test
+        void matchTheIntervalCheckAroundBlocksBookingsClosureNoticeAndMidnight() {
+            ChargerAvailability busy = new ChargerAvailability(IST, WINDOWS, RULES,
+                    List.of(new ChargerAvailability.Block(1, BlockType.BLOCKED, ist("2026-12-08T12:00"),
+                            ist("2026-12-08T13:30"), null)),
+                    new ChargerAvailability.Interval(ist("2026-12-10T10:00"), ist("2026-12-11T09:00")),
+                    List.of(new ChargerAvailability.Interval(ist("2026-12-08T15:00"), ist("2026-12-08T16:00")),
+                            new ChargerAvailability.Interval(ist("2026-12-13T01:00"), ist("2026-12-13T02:00"))));
+            for (LocalDate date = LocalDate.of(2026, 12, 6); date.isBefore(LocalDate.of(2026, 12, 24));
+                    date = date.plusDays(1)) {
+                assertMatchesCheck(schedule(), date, NOW);
+                assertMatchesCheck(busy, date, NOW);
+            }
+            assertThat(busy.slots(LocalDate.of(2026, 12, 8), NOW)).isNotEmpty();
+        }
+
+        @Test
+        void matchTheIntervalCheckWhenClocksSpringForward() {
+            ChargerAvailability berlin = new ChargerAvailability(ZoneId.of("Europe/Berlin"),
+                    WeeklyWindow.daily(Set.of(DayOfWeek.values()), 0, 1440, "w"), new BookingRules(30, 240, 30, 30),
+                    List.of(), null, List.of());
+            Instant now = Instant.parse("2027-03-20T00:00:00Z");
+            assertMatchesCheck(berlin, LocalDate.of(2027, 3, 27), now);
+            assertMatchesCheck(berlin, LocalDate.of(2027, 3, 28), now);
+            assertThat(berlin.slots(LocalDate.of(2027, 3, 28), now)).hasSize(46);
         }
     }
 }

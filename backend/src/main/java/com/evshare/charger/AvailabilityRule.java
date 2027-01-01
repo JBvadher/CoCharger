@@ -41,6 +41,10 @@ class AvailabilityRule {
         this.endMinute = (short) window.endMinute();
     }
 
+    Long getChargerId() {
+        return chargerId;
+    }
+
     WeeklyWindow toWindow() {
         return new WeeklyWindow(java.time.DayOfWeek.of(dayOfWeek), startMinute, endMinute);
     }
