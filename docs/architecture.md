@@ -776,7 +776,6 @@ Single instance in the MVP, so no distributed job lock. If a second instance is 
 | `ADMIN_BOOTSTRAP_EMAIL` | backend (creates first Admin once if none exists, BR-ACC-09) | – | no |
 | `VITE_API_BASE_URL` | frontend | `/api/v1` | no (public) |
 | `VITE_MAP_TILE_URL` / `VITE_MAP_ATTRIBUTION` | frontend | OSM tile URL / "© OpenStreetMap contributors" | no (public) |
-| `VITE_DEFAULT_MAP_CENTER` | frontend | `19.0760,72.8777` | no (public) |
 
 Business-tunable values (commission %, refund thresholds, hold minutes, radius limits) are **not** environment variables: they live in `platform_settings` and are edited by Admins (FR-ADM-08).
 

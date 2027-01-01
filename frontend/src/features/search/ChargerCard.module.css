@@ -1,0 +1,68 @@
+.card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.text {
+  display: grid;
+  gap: 0.125rem;
+  font-size: var(--font-size-small);
+  line-height: 1.45;
+}
+
+.text h3 {
+  font-size: 1.0625rem;
+  overflow-wrap: anywhere;
+}
+
+.link {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+/* The whole card opens the preview. */
+.link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
+.link:focus-visible {
+  outline: none;
+}
+
+.link:focus-visible::after {
+  outline: 3px solid var(--color-green);
+  outline-offset: 4px;
+}
+
+.card:hover .link {
+  text-decoration: underline;
+}
+
+.free {
+  color: var(--color-green);
+  font-weight: 600;
+}
+
+.free::before {
+  content: '';
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--color-electric);
+  box-shadow: inset 0 0 0 1.5px var(--color-green);
+}
+
+.price {
+  margin-top: 0.25rem;
+}
+
+.price strong {
+  font-size: 1.125rem;
+}

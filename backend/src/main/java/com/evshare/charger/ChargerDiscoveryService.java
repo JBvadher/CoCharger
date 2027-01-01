@@ -1,6 +1,7 @@
 package com.evshare.charger;
 
 import com.evshare.charger.PublicChargerSummary.ApproximateLocation;
+import com.evshare.charger.PublicChargerSummary.NextAvailable;
 import com.evshare.charger.PublicChargerSummary.Price;
 import com.evshare.common.api.PageResponse;
 import com.evshare.common.error.ApiException;
@@ -12,6 +13,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,16 +74,21 @@ class ChargerDiscoveryService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ChargerRepository chargers;
+    private final ChargerImageRepository images;
+    private final ChargerListingService listings;
     private final AmenityRepository amenities;
     private final ConnectorTypeService connectors;
     private final AvailabilityService availability;
     private final PlatformBookingSettings settings;
 
-    ChargerDiscoveryService(NamedParameterJdbcTemplate jdbc, ChargerRepository chargers, AmenityRepository amenities,
+    ChargerDiscoveryService(NamedParameterJdbcTemplate jdbc, ChargerRepository chargers, ChargerImageRepository images,
+                            ChargerListingService listings, AmenityRepository amenities,
                             ConnectorTypeService connectors, AvailabilityService availability,
                             PlatformBookingSettings settings) {
         this.jdbc = jdbc;
         this.chargers = chargers;
+        this.images = images;
+        this.listings = listings;
         this.amenities = amenities;
         this.connectors = connectors;
         this.availability = availability;
@@ -119,13 +126,13 @@ class ChargerDiscoveryService {
             total = bookable.size();
             ids = bookable.stream().skip(offset).limit(size).toList();
         }
-        return new PageResponse<>(summaries(ids, r.latitude(), r.longitude()), page, size, total,
+        return new PageResponse<>(summaries(ids, r.latitude(), r.longitude(), availability.nextStarts(ids)), page, size, total,
                 (int) ((total + size - 1) / size));
     }
 
     @Transactional(readOnly = true)
     PublicChargerDetail detail(long chargerId) {
-        PublicChargerSummary s = summaries(List.of(chargerId), null, null).stream().findFirst()
+        PublicChargerSummary s = summaries(List.of(chargerId), null, null, Map.of()).stream().findFirst()
                 .orElseThrow(ChargerListingService::notFound);
         Charger c = chargers.findById(chargerId).orElseThrow(ChargerListingService::notFound);
         List<AmenityResponse> amenityList = amenities.findAllById(c.getAmenityIds()).stream()
@@ -135,7 +142,19 @@ class ChargerDiscoveryService {
                 s.approximateLocation(), s.propertyType(), s.chargerType(), s.connectorTypes(), s.powerKw(),
                 c.getManufacturer(), c.getModel(), s.numberOfConnectors(), c.isTetheredCable(), c.getParkingType(),
                 c.getParkingDetails(), c.getHouseRules(), amenityList, s.pricing(), s.averageRating(),
-                s.reviewCount(), host(c.getHostProfileId()), c.getTimeZone(), settings.effective(c));
+                s.reviewCount(), host(c.getHostProfileId()), c.getTimeZone(), settings.effective(c),
+                images.findByChargerIdOrderBySortOrderAscIdAsc(chargerId).stream()
+                        .sorted(Comparator.comparing(ChargerImage::isCover).reversed())
+                        .map(ChargerImage::getId).toList());
+    }
+
+    /** A photo of a discoverable listing; photos of any other listing are {@code 404}. */
+    @Transactional(readOnly = true)
+    ChargerListingService.Photo photo(long chargerId, long photoId) {
+        if (!chargers.isDiscoverable(chargerId)) {
+            throw ChargerListingService.notFound();
+        }
+        return listings.photoOf(chargers.findById(chargerId).orElseThrow(ChargerListingService::notFound), photoId);
     }
 
     // ------------------------------------------------------------ filters
@@ -286,7 +305,8 @@ class ChargerDiscoveryService {
     // ------------------------------------------------------------ rows
 
     /** Rows of the discoverable listings among {@code ids}, in that order. */
-    private List<PublicChargerSummary> summaries(List<Long> ids, BigDecimal latitude, BigDecimal longitude) {
+    private List<PublicChargerSummary> summaries(List<Long> ids, BigDecimal latitude, BigDecimal longitude,
+                                                 Map<Long, NextAvailable> nextStarts) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -301,13 +321,16 @@ class ChargerDiscoveryService {
                        (SELECT GROUP_CONCAT(m.code ORDER BY m.sort_order, m.code)
                           FROM charger_amenities ca JOIN amenities m ON m.id = ca.amenity_id
                          WHERE ca.charger_id = c.id) AS amenities,
+                       (SELECT i.id FROM charger_images i WHERE i.charger_id = c.id
+                         ORDER BY i.is_cover DESC, i.sort_order, i.id LIMIT 1) AS cover_photo_id,
                 """ + (latitude == null ? "NULL" : DISTANCE) + " AS distance_m" + FROM
                         + ChargerRepository.DISCOVERABLE_WHERE + " AND c.id IN (:ids)", params,
-                (rs, i) -> summary(rs)).stream().collect(Collectors.toMap(PublicChargerSummary::id, Function.identity()));
+                (rs, i) -> summary(rs, nextStarts)).stream().collect(Collectors.toMap(PublicChargerSummary::id, Function.identity()));
         return ids.stream().map(rows::get).filter(Objects::nonNull).toList();
     }
 
-    private static PublicChargerSummary summary(ResultSet rs) throws SQLException {
+    private static PublicChargerSummary summary(ResultSet rs, Map<Long, NextAvailable> nextStarts)
+            throws SQLException {
         BigDecimal metres = rs.getBigDecimal("distance_m");
         return new PublicChargerSummary(rs.getLong("id"), rs.getString("title"), rs.getString("locality"),
                 rs.getString("city"), rs.getString("state_region"),
@@ -317,7 +340,8 @@ class ChargerDiscoveryService {
                 PropertyType.valueOf(rs.getString("property_type")), ChargerType.valueOf(rs.getString("charger_type")),
                 codes(rs.getString("connectors")), rs.getBigDecimal("power_kw"), rs.getInt("connector_count"),
                 new Price(rs.getString("currency"), rs.getBigDecimal("hourly_rate"), rs.getBigDecimal("minimum_price")),
-                rs.getBigDecimal("average_rating"), rs.getInt("review_count"), codes(rs.getString("amenities")));
+                rs.getBigDecimal("average_rating"), rs.getInt("review_count"), codes(rs.getString("amenities")),
+                rs.getObject("cover_photo_id", Long.class), nextStarts.get(rs.getLong("id")));
     }
 
     private PublicChargerDetail.Host host(long hostProfileId) {

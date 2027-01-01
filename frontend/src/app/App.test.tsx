@@ -64,7 +64,7 @@ describe('public site', () => {
     const user = userEvent.setup();
     renderAt('/');
     await user.type(screen.getByLabelText('Where do you want to charge?'), 'Pune{Enter}');
-    expect(screen.getByRole('heading', { name: '1 sample charger' })).toBeInTheDocument();
-    expect(screen.getByLabelText('City or area')).toHaveValue('Pune');
+    expect(await screen.findByRole('heading', { name: '1 charger for “Pune”' })).toBeInTheDocument();
+    expect(screen.getByLabelText('City, area or PIN code')).toHaveValue('Pune');
   });
 });

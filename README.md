@@ -2,7 +2,7 @@
 
 Peer-to-peer EV charger sharing and booking marketplace: EV Drivers find and book Hosts' chargers; Admins manage the platform.
 
-**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments go through a boundary with a simulated provider for development only; **no real payment provider is connected yet**. The frontend has the public website (landing, find chargers, become a host, how it works, about, contact, FAQ) and registration, login, profile, address and password pages connected to the APIs. **Find chargers still shows labelled sample listings**, and there are no vehicle, host, booking or admin pages yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Status:** Backend foundation, authentication/authorization and user and profile management (accounts, profile, mobile number, photo reference, addresses, roles, host capability) and EV vehicle management (vehicles, default vehicle, connector types and compatibility), host onboarding (verification, admin review API) and charger listing management (draft → review → published listings, photos, pricing, admin moderation API) and charger availability management (weekly schedule, custom intervals, booking rules, blocked dates, holidays, temporary closure, time zone per listing, interval validation) and public charger discovery (search, details, bookable times) and the booking engine (price quote, 10-minute hold, booking, cancellation with refund policy, history, host view, expiry) are implemented in the backend. Payments go through a boundary with a simulated provider for development only; **no real payment provider is connected yet**. The frontend has the public website (landing, find chargers, become a host, how it works, about, contact, FAQ) with live charger search (list, map, filters, charger preview), and registration, login, profile, address and password pages connected to the APIs. There are no vehicle, host, booking or admin pages yet. See [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Repository layout
 
@@ -57,6 +57,7 @@ Backend settings you may want to change (all optional in development; full list 
 | `STORAGE_DIR` | `./data/uploads` (relative to the backend folder) | File storage (encrypted verification documents, charger listing photos). Use an absolute path in prod, outside any web root, and include it in backups |
 | `HOST_AGREEMENT_VERSION` | `2026-12-01` | Current Host Agreement version hosts must accept before submitting onboarding |
 | `VITE_SUPPORT_EMAIL` | empty | Public support address on the Contact page (compiled into the frontend, so set it before `npm run build`). While empty the page says the inbox is not open yet |
+| `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | public OpenStreetMap tiles and credit | Map background: any OpenStreetMap-compatible tile URL (`{z}/{x}/{y}`) and its credit line (HTML). The public OpenStreetMap server is for development and light use only; **use a tile provider whose terms allow your traffic in production**. Compiled into the frontend, so a key in the URL is public: restrict it to your domain |
 
 The single root `.env` is read by both the backend (Spring Boot `spring.config.import`) and the frontend dev server (Vite). Real environment variables override it. `.env` is git-ignored; never commit it. `VITE_*` variables are compiled into browser code and must never hold secrets.
 
@@ -109,7 +110,9 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. The public website works without the backend. To check that the backend is reachable through the dev proxy, open http://localhost:5173/api/v1/health.
+Open http://localhost:5173. The other public pages work without the backend. To check that the backend is reachable through the dev proxy, open http://localhost:5173/api/v1/health.
+
+`/chargers` is the charger search and needs the backend: try “Bengaluru”, “Koregaon Park, Pune” or a PIN code with the dev seed data, or **Use my location** (browsers offer it only on `localhost` or HTTPS). The map background needs internet access to the tile server.
 
 Pages: `/`, `/chargers`, `/become-a-host`, `/how-it-works`, `/about`, `/contact`, `/faq`, `/login`, `/register`; signed in: `/account/profile`, `/account/addresses`, `/account/password`. Open the site at the address in `APP_BASE_URL` (default `http://localhost:5173`), otherwise login is refused with `ORIGIN_NOT_ALLOWED`. The dev server proxies `/api` to `DEV_BACKEND_URL` (default `http://localhost:8080`), so no CORS setup is needed.
 

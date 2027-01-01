@@ -43,7 +43,8 @@ public class SecurityConfig {
 
     /** Charger discovery: visitors may browse (FR-SRCH-01). Only these GETs, not the rest of /chargers. */
     static final String[] PUBLIC_DISCOVERY_GETS = {
-            "/api/v1/chargers", "/api/v1/chargers/*", "/api/v1/chargers/*/availability"};
+            "/api/v1/chargers", "/api/v1/chargers/*", "/api/v1/chargers/*/availability",
+            "/api/v1/chargers/*/photos/*"};
 
     /** Auth endpoints that need no access token (they use credentials, a cookie or an emailed token). */
     static final String[] PUBLIC_AUTH_POSTS = {

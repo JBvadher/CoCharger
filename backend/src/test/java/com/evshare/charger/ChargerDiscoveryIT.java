@@ -2,10 +2,12 @@ package com.evshare.charger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.evshare.storage.FileStorage;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.sql.Statement;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -17,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -28,6 +31,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
@@ -54,11 +59,22 @@ class ChargerDiscoveryIT {
     @ServiceConnection
     static MySQLContainer mysql = new MySQLContainer("mysql:8.4");
 
+    @TempDir
+    static Path storageDir;
+
+    @DynamicPropertySource
+    static void storage(DynamicPropertyRegistry registry) {
+        registry.add("app.storage.dir", () -> storageDir.toString());
+    }
+
     @LocalServerPort
     int port;
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    FileStorage storage;
 
     final JsonMapper json = JsonMapper.builder().build();
     final HttpClient client = HttpClient.newHttpClient();
@@ -299,12 +315,51 @@ class ChargerDiscoveryIT {
         assertThat(res.body.propertyNames()).containsExactlyInAnyOrder("id", "name", "description", "area", "city",
                 "state", "approximateLocation", "propertyType", "chargerType", "connectorTypes", "powerKw",
                 "numberOfConnectors", "tetheredCable", "parkingType", "houseRules", "amenities", "pricing",
-                "averageRating", "reviewCount", "host", "timeZone", "bookingRules");
+                "averageRating", "reviewCount", "host", "timeZone", "bookingRules", "photoIds");
         assertThat(res.body.get("area").asString()).isEqualTo("Indiranagar");
         assertThat(res.body.get("host").get("displayName").asString()).isEqualTo("Priya");
         assertThat(res.body.get("host").get("memberSince").asString()).matches("\\d{4}-\\d{2}-\\d{2}");
         assertThat(res.body.get("amenities").get(0).get("code").asString()).isEqualTo("CCTV");
         assertThat(get("/api/v1/chargers/999999").status).isEqualTo(404);
+    }
+
+    @Test
+    void photosArePublicOnlyWhileTheListingIs() throws Exception {
+        long second = photo(indiranagar, 1, false);
+        long cover = photo(indiranagar, 2, true);
+        assertThat(get("/api/v1/chargers?area=Indiranagar").body.get("items").get(0).get("coverPhotoId").asLong())
+                .isEqualTo(cover);
+        assertThat(get("/api/v1/chargers?area=Whitefield").body.get("items").get(0).has("coverPhotoId")).isFalse();
+        JsonNode ids = get("/api/v1/chargers/" + indiranagar).body.get("photoIds");
+        assertThat(ids.valueStream().map(JsonNode::asLong).toList()).containsExactly(cover, second);
+
+        HttpResponse<byte[]> image = image(indiranagar, cover);
+        assertThat(image.statusCode()).isEqualTo(200);
+        assertThat(image.headers().firstValue("Content-Type")).hasValue("image/jpeg");
+        assertThat(image.headers().firstValue("Cache-Control")).hasValue("max-age=3600, public");
+        assertThat(image.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        assertThat(image.body()).isEqualTo(new byte[] {1, 2, 3});
+
+        assertThat(image(pune, cover).statusCode()).as("another listing's photo").isEqualTo(404);
+        jdbc.update("UPDATE chargers SET status = 'PAUSED', published = FALSE WHERE id = ?", indiranagar);
+        assertThat(image(indiranagar, cover).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void resultsCarryTheNextBookableStart() throws Exception {
+        LocalDate tomorrow = LocalDate.now(IST).plusDays(1);
+        // Indiranagar: closed until tomorrow noon, booked 12–14. Whitefield: closed without an end.
+        jdbc.update("UPDATE chargers SET closed_from = ?, closed_until = ? WHERE id = ?",
+                utc(tomorrow.minusDays(3) + "T00:00"), utc(tomorrow + "T12:00"), indiranagar);
+        booking(indiranagar, tomorrow + "T12:00", tomorrow + "T14:00", "CONFIRMED");
+        jdbc.update("UPDATE chargers SET closed_from = ? WHERE id = ?", utc(tomorrow.minusDays(3) + "T00:00"),
+                whitefield);
+        JsonNode items = get("/api/v1/chargers?city=Bengaluru&chargerType=AC&sort=price").body.get("items");
+        assertThat(items.get(0).has("nextAvailable")).as("Whitefield").isFalse();
+        JsonNode next = items.get(1).get("nextAvailable");
+        assertThat(next.get("localStart").asString()).startsWith(tomorrow + "T14:00");
+        assertThat(next.get("startAt").asString()).isEqualTo(tomorrow + "T08:30:00Z");
+        assertThat(next.get("timeZone").asString()).isEqualTo("Asia/Kolkata");
     }
 
     private void assertHidden(long id, String visible) throws Exception {
@@ -348,6 +403,19 @@ class ChargerDiscoveryIT {
         jdbc.update("INSERT INTO charger_pricing (charger_id, hourly_rate, effective_from) VALUES (?, ?, '2026-06-01')",
                 id, price);
         return id;
+    }
+
+    private long photo(long chargerId, int order, boolean cover) {
+        String key = "charger-photos/" + chargerId + "/" + UUID.randomUUID() + ".jpg";
+        storage.save(key, new byte[] {1, 2, 3});
+        return insert("INSERT INTO charger_images (charger_id, storage_key, content_type, width_px, height_px,"
+                + " size_bytes, sort_order, is_cover) VALUES (?, ?, 'image/jpeg', 800, 600, 3, ?, ?)", chargerId, key,
+                order, cover);
+    }
+
+    private HttpResponse<byte[]> image(long chargerId, long photoId) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/chargers/" + chargerId
+                + "/photos/" + photoId)).build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private void windows(long chargerId, int start, int end) {

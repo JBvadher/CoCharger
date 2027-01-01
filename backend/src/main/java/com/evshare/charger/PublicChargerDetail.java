@@ -9,6 +9,8 @@ import java.util.List;
 /**
  * Public details of one listing (FR-DET-01/02). Like {@link PublicChargerSummary} it has no
  * exact address, PIN code, exact coordinates, access instructions or host contact fields.
+ *
+ * @param photoIds images at {@code /chargers/{id}/photos/{photoId}}, cover first
  */
 public record PublicChargerDetail(
         long id, String name, String description, String area, String city, String state,
@@ -16,7 +18,7 @@ public record PublicChargerDetail(
         List<String> connectorTypes, BigDecimal powerKw, String manufacturer, String model, int numberOfConnectors,
         boolean tetheredCable, ParkingType parkingType, String parkingDetails, String houseRules,
         List<AmenityResponse> amenities, Price pricing, BigDecimal averageRating, int reviewCount, Host host,
-        String timeZone, BookingRules bookingRules) {
+        String timeZone, BookingRules bookingRules, List<Long> photoIds) {
 
     public record Host(String displayName, LocalDate memberSince) {
     }

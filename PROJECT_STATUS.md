@@ -1,10 +1,10 @@
 # EVShare – Project Status
 
-_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 16)_
+_Last updated: 2027-01-01 (single `main` branch; last completed prompt: 17)_
 
 ## Current phase
 
-**Frontend authentication and profile management (Prompt 16): complete.** Registration, login, logout, session refresh, protected and role-based routes, profile, addresses and password change work against the backend. Find chargers still shows labelled sample listings. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
+**Frontend charger discovery (Prompt 17): complete.** Find chargers searches the real API by place, current location or map area, with filters, sorting, paging, a Leaflet map and a charger preview. Booking has no pages yet. The backend is complete up to the booking engine (Prompt 14); **no real payment provider is connected, so with the production default (`PAYMENT_PROVIDER=none`) bookings are refused**.
 
 ## Completed prompts
 
@@ -360,6 +360,36 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - `PUT` replaces the whole vehicle; no optimistic `version` (writes are serialized per user by the row lock, last write wins).
 - Connector compatibility is by connector type only; tethered-cable rules of BR-BOOK-04 are applied by the booking module with the charger's data.
 
+### Prompt 17 – Frontend charger discovery (2027-01-01)
+
+**Scope:** location and current-location search, map/list, cards, markers, distance, filters, sorting, paging, preview, connected to the discovery APIs. No booking.
+
+**Decisions**
+- Cards need an image and availability, which the API did not return: added a public photo endpoint, `coverPhotoId`/`photoIds` and `nextAvailable`, instead of one availability call per card.
+- No geocoding was added (not in the request). Typed places use the API's city, area and PIN code filters; the distance around a typed place is measured from the chargers found there.
+- Leaflet without a React wrapper, loaded only when a map is shown. Tiles: public OpenStreetMap by default, replaceable with `VITE_MAP_TILE_URL` / `VITE_MAP_ATTRIBUTION`.
+- Markers show prices inside a 500 m area and the map stops at zoom 16, so nobody reads them as an address. The visitor's position is rounded to about 100 m.
+- The landing page keeps a small example day, labelled as an example; sample search results are gone.
+
+**Files created:** `frontend/src/components/Modal`; `frontend/src/features/search/` `api.ts`, `searchParams.ts`, `availability.ts`, `labels.ts`, `ChargerCard`, `ChargerPhoto`, `ChargerMap`, `ChargerPreview`, `FiltersDialog` (with CSS Modules).
+
+**Files modified:** `frontend/src/features/search/FindChargersPage` (rewritten, with its test), `frontend/src/features/public/HomePage.tsx`, `src/api/http.ts`, `src/lib/formatMoney.ts`, `src/vite-env.d.ts`, `src/app/App.test.tsx`, `src/test/` `setup.ts`, `mockApi.ts`, `package.json`, `package-lock.json`; backend `charger/` `AvailabilityService`, `ChargerDiscoveryController`, `ChargerDiscoveryService`, `ChargerPhotoResponses`, `PublicChargerSummary`, `PublicChargerDetail`, `security/SecurityConfig`, `ChargerDiscoveryIT`; `.env.example`, `README.md`, `docs/architecture.md`, `docs/api-conventions.md`, `project_details.md`, `PROJECT_STATUS.md`. **Moved:** `DayStrip` and `sampleChargers.ts` (now `exampleDay.ts`) to `features/public/`.
+
+**Dependencies added:** `leaflet` 1.9.4, `@types/leaflet` 1.9.23 (dev). **APIs:** new public `GET /api/v1/chargers/{id}/photos/{photoId}`; `coverPhotoId` and `nextAvailable` in search results, `photoIds` in details. **Database changes:** none. **Environment:** `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` (optional).
+
+**Tests executed (actual results)**
+- Backend `./mvnw verify`: unit/slice **390/390**, integration **212/212** passed.
+- Frontend `npm test`: **79/79** passed (7 files; 21 for the search page). `npm run build` passed: first load 102.5 KB JS gzipped, map 44.6 KB loaded separately.
+- Chromium against the real backend (dev profile, MySQL 8.4, seed data plus temporary listings and photos): place search, paging, current location allowed and denied, distance, dragging the map and searching there, connector filter, preview from card and from marker with the keyboard, focus returned on close. No horizontal overflow at 320, 390, 768, 1024 and 1440 px.
+- **Not verified:** real OpenStreetMap tiles. The test environment cannot reach the tile server, so placeholder tiles and the failed-tiles message were tested instead.
+
+**Known limitations**
+- No geocoding: a place where no charger is listed finds nothing, and names must match the host's spelling (Bangalore / Bengaluru).
+- Markers cover the current result page only and can overlap; there is no clustering.
+- "Search this area" searches a circle (up to 50 km), not the exact rectangle.
+- No reviews list, vehicle filter or booking in the preview. Public search still has no rate limit, and photos are sent in one size.
+- Checked in Chromium on Linux only.
+
 ### Prompt 16 – Frontend authentication and profile management (2027-01-01)
 
 **Scope:** registration, login, logout, refresh, protected and role-based routes, profile view and editing, mobile number, addresses, password change, error handling, separate public and signed-in layouts. No charger discovery.
@@ -639,21 +669,21 @@ The user delegated product and technical decisions to Claude (2026-12-06), so al
 - ESLint not yet configured.
 - Email delivery (notification module) is required before production sign-ups can verify email or reset passwords.
 - Phone OTP verification, profile photo and vehicle image upload, account deletion (FR-PROF-03), payout detail changes for verified hosts and an admin UI for host review are still to be built.
-- Frontend: pages for email verification and password reset links; connect Find chargers to the API; vehicles, host onboarding, charger listings, charger details and booking pages are not built yet.
+- Frontend: pages for email verification and password reset links; vehicles, host onboarding, charger listings and booking pages are not built yet.
 - Terms of Service and Privacy Policy texts and pages are needed before registration opens.
 - `VITE_SUPPORT_EMAIL` must be set at build time for the Contact page to offer a way to write.
-- Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, public listing photos, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
+- Real payment provider with webhooks and reconciliation, check-in and completion, disputes, admin cancellation, earnings, notifications, place search with geocoding, rate limiting of public search, admin UI for listing moderation and photo EXIF orientation handling are still to be built.
 - Production needs `DATA_ENCRYPTION_KEY` (backed up securely) and a backed-up absolute `STORAGE_DIR`.
 
 ## Next prompt
 
-The recommended next frontend prompt is charger discovery (second prompt below). The payment integration is the next backend prompt and can run before or after it.
+The payment integration is the next backend prompt. The frontend booking flow works with the simulated provider, so it can run before or after it.
 
 > Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md, docs/business-rules.md (BR-PAY, BR-REF) and docs/architecture.md (§8). Implement the Razorpay payment integration (backend, test mode) behind the existing `PaymentGateway`: order creation, server-side signature and payment status verification, a signed and idempotent webhook endpoint with a `payment_webhook_events` table, refunds with status updates from webhooks, a reconciliation job for lost webhooks and unfinished refunds, and keys only from environment variables (`PAYMENT_PROVIDER=razorpay`). Do not change booking rules. Add tests for forged, duplicate and out-of-order events, update the docs and commit.
 
 Next frontend prompt:
 
-> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5) and docs/architecture.md (§2, maps). Implement frontend charger discovery using the existing public APIs (`GET /api/v1/chargers`, `/search`, `/nearby`, `/{id}`, `/{id}/availability`, `/public/connector-types`, `/public/amenities`): replace the sample listings on Find chargers with live search, filters, sorting and paging kept in the URL, a map with approximate locations next to the list, and a charger details page with bookable times. Handle loading, error and empty states. Do not implement booking. Add tests, check against the dev backend, update the docs and commit.
+> Read the EVShare project instructions, PROJECT_STATUS.md, project_details.md (§3, §5), docs/business-rules.md (BR-BOOK, BR-CANC) and docs/architecture.md (§7). Implement the frontend booking flow using the existing APIs: vehicle management pages (`/vehicles`), booking from the charger preview (date, start and length from the real free times, vehicle and connector), price quote, hold with countdown, payment step with the simulated provider in development, My bookings with details, cancellation preview and cancellation. Handle expired holds, conflicts and unavailable payments. Add tests, check against the dev backend, update the docs and commit.
 
 Small follow-up that can run at any time:
 

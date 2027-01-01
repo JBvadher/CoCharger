@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -47,7 +48,8 @@ class AvailabilityService {
     static final int MAX_ACTIVE_BLOCKS = 100;
     static final int MAX_BLOCK_DAYS = 366;
     static final int MAX_CALENDAR_DAYS = 31;
-    /** Listings loaded per round by {@link #filterBookable}. */
+    static final int NEXT_START_DAYS = 7;
+    /** Listings loaded per round by {@link #forEachListing}. */
     private static final int FILTER_BATCH = 500;
     private static final Instant FAR_FUTURE = Instant.parse("9999-01-01T00:00:00Z");
 
@@ -278,6 +280,37 @@ class AvailabilityService {
         Instant from = date.minusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant to = date.plusDays(3).atStartOfDay(ZoneOffset.UTC).toInstant();
         List<Long> bookable = new ArrayList<>();
+        forEachListing(chargerIds, from, to, platform, (id, availability) -> {
+            if (isBookable(availability, date, time, durationMinutes, now)) {
+                bookable.add(id);
+            }
+        });
+        return bookable;
+    }
+
+    /**
+     * First bookable start of each listing in the next {@link #NEXT_START_DAYS} local dates, today
+     * included. Listings without one are missing from the map.
+     */
+    @Transactional(readOnly = true)
+    Map<Long, PublicChargerSummary.NextAvailable> nextStarts(List<Long> chargerIds) {
+        Instant now = clock.instant();
+        Map<Long, PublicChargerSummary.NextAvailable> result = new HashMap<>();
+        // Slots of the last date may run into the following day, in every time zone.
+        forEachListing(chargerIds, now.minus(Duration.ofDays(1)), now.plus(Duration.ofDays(NEXT_START_DAYS + 2L)),
+                settings.platform(), (id, availability) -> {
+                    LocalDate today = LocalDate.ofInstant(now, availability.zone());
+                    today.datesUntil(today.plusDays(NEXT_START_DAYS))
+                            .flatMap(date -> availability.slots(date, now).stream()).findFirst()
+                            .ifPresent(slot -> result.put(id, new PublicChargerSummary.NextAvailable(slot.start(),
+                                    local(slot.start(), availability.zone()), availability.zone().getId())));
+                });
+        return result;
+    }
+
+    /** Loads schedules, blocks and bookings in {@code [from, to)} for many listings in few queries. */
+    private void forEachListing(List<Long> chargerIds, Instant from, Instant to, BookingRules platform,
+                                BiConsumer<Long, ChargerAvailability> action) {
         for (int i = 0; i < chargerIds.size(); i += FILTER_BATCH) {
             List<Long> ids = chargerIds.subList(i, Math.min(i + FILTER_BATCH, chargerIds.size()));
             Map<Long, Charger> listings = chargers.findAllById(ids).stream()
@@ -293,15 +326,11 @@ class AvailabilityService {
                 if (c == null) {
                     continue;
                 }
-                ChargerAvailability availability = new ChargerAvailability(zoneOf(c),
-                        windows.getOrDefault(id, List.of()), PlatformBookingSettings.effective(platform, c),
-                        blocked.getOrDefault(id, List.of()), closure(c), booked.getOrDefault(id, List.of()));
-                if (isBookable(availability, date, time, durationMinutes, now)) {
-                    bookable.add(id);
-                }
+                action.accept(id, new ChargerAvailability(zoneOf(c), windows.getOrDefault(id, List.of()),
+                        PlatformBookingSettings.effective(platform, c), blocked.getOrDefault(id, List.of()),
+                        closure(c), booked.getOrDefault(id, List.of())));
             }
         }
-        return bookable;
     }
 
     private static boolean isBookable(ChargerAvailability a, LocalDate date, LocalTime time, Integer durationMinutes,

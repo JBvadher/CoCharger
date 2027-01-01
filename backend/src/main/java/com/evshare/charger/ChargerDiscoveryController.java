@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Min;
 import java.time.LocalDate;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -51,6 +52,12 @@ class ChargerDiscoveryController {
     @GetMapping("/{id}")
     PublicChargerDetail detail(@PathVariable long id) {
         return discovery.detail(id);
+    }
+
+    @Operation(summary = "Photo of a published charger (image/jpeg)")
+    @GetMapping("/{id}/photos/{photoId}")
+    ResponseEntity<byte[]> photo(@PathVariable long id, @PathVariable long photoId) {
+        return ChargerPhotoResponses.publicPhoto(discovery.photo(id, photoId));
     }
 
     @Operation(summary = "Bookable start times per day (nothing is reserved)")

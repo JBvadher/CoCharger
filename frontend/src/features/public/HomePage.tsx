@@ -2,9 +2,9 @@ import { Link, useNavigate } from 'react-router';
 import type { FormEvent } from 'react';
 import Field from '../../components/Field';
 import { formatMoney } from '../../lib/formatMoney';
-import DayStrip, { DayScale } from '../search/DayStrip';
-import { CONNECTOR_NAMES, SAMPLE_CHARGERS } from '../search/sampleChargers';
+import DayStrip, { DayScale } from './DayStrip';
 import EarningsExample from './EarningsExample';
+import { EXAMPLE_DAY } from './exampleDay';
 import styles from './HomePage.module.css';
 
 export default function HomePage() {
@@ -30,7 +30,7 @@ export default function HomePage() {
             </p>
             <form role="search" className={styles.search} onSubmit={handleSearch}>
               <Field label="Where do you want to charge?">
-                {(control) => <input {...control} name="place" maxLength={100} placeholder="City or area" />}
+                {(control) => <input {...control} name="place" maxLength={100} placeholder="City, area or PIN code" />}
               </Field>
               <button type="submit" className="button button-electric">
                 Find chargers
@@ -44,17 +44,15 @@ export default function HomePage() {
           <figure className={styles.board}>
             <figcaption>Example day: green hours are free to book</figcaption>
             <ul>
-              {SAMPLE_CHARGERS.slice(0, 4).map((charger) => (
-                <li key={charger.name}>
+              {EXAMPLE_DAY.map((charger) => (
+                <li key={charger.area}>
                   <p>
                     <strong>
                       {charger.area}, {charger.city}
                     </strong>
                     <span>{formatMoney(charger.hourlyRate)}/hour</span>
                   </p>
-                  <p className={styles.spec}>
-                    {CONNECTOR_NAMES[charger.connectorType]}, {charger.powerKw} kW
-                  </p>
+                  <p className={styles.spec}>{charger.spec}</p>
                   <DayStrip free={charger.free} />
                 </li>
               ))}

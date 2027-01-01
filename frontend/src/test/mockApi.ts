@@ -38,8 +38,26 @@ export const profile = {
   city: 'Pune',
 };
 
+/** One listing in the shape of GET /chargers. */
+export const charger = {
+  id: 1,
+  name: 'Driveway wall box',
+  area: 'Indiranagar',
+  city: 'Bengaluru',
+  approximateLocation: { latitude: 12.9743, longitude: 77.6396, radiusMeters: 500 },
+  chargerType: 'AC',
+  connectorTypes: ['TYPE_2'],
+  powerKw: 7.4,
+  pricing: { currency: 'INR', hourlyRate: 80 },
+  reviewCount: 0,
+};
+
+export const chargerPage = (items: object[], extra: object = {}) =>
+  json(200, { items, page: 0, size: 12, totalItems: items.length, totalPages: items.length ? 1 : 0, ...extra });
+
 /**
- * Replaces fetch. Keys look like "GET /profile". Defaults: no session cookie, one profile.
+ * Replaces fetch. Keys look like "GET /profile"; a handler without query also answers the same path
+ * with one. Defaults: no session cookie, one profile, one charger.
  * Returns the calls made, in order.
  */
 export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
@@ -47,6 +65,13 @@ export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
   const all: Record<string, Handler> = {
     'POST /auth/refresh': () => apiError(401, 'UNAUTHENTICATED'),
     'GET /profile': () => json(200, profile),
+    'GET /chargers': () => chargerPage([charger]),
+    'GET /public/connector-types': () =>
+      json(200, [
+        { code: 'TYPE_2', name: 'Type 2 (Mennekes)' },
+        { code: 'CCS2', name: 'CCS Combo 2' },
+      ]),
+    'GET /public/amenities': () => json(200, [{ code: 'CCTV', name: 'CCTV / security camera' }]),
     ...handlers,
   };
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -56,7 +81,7 @@ export function mockApi(handlers: Record<string, Handler> = {}): Call[] {
       body: init.body ? JSON.parse(String(init.body)) : undefined,
     };
     calls.push(call);
-    const handler = all[call.key];
+    const handler = all[call.key] ?? all[call.key.split('?')[0]!];
     if (!handler) throw new TypeError(`No mock for ${call.key}`);
     return handler(call);
   });

@@ -75,7 +75,7 @@ Illustrative only – the full list is produced per module during implementation
 | `GET/POST /vehicles`, `GET/PUT/DELETE /vehicles/{id}`, `POST /vehicles/{id}/set-default` | Vehicles (implemented, Prompt 9; `PUT` = full replacement like addresses) | FR-VEH |
 | `GET /public/connector-types` | Connector type reference list (implemented, Prompt 9) | FR-VEH-01, FR-CHG |
 | `GET /chargers`, `GET /chargers/search`, `GET /chargers/nearby?latitude=&longitude=&radiusKm=&...` | Public search (implemented, Prompt 13) | FR-SRCH |
-| `GET /chargers/{id}`, `GET /chargers/{id}/availability?from=&days=` | Public details and bookable starts (implemented, Prompt 13) | FR-DET |
+| `GET /chargers/{id}`, `GET /chargers/{id}/availability?from=&days=`, `GET /chargers/{id}/photos/{photoId}` | Public details, bookable starts (implemented, Prompt 13) and photos (Prompt 17) | FR-DET |
 | `GET /public/chargers/{id}/reviews` | Reviews (planned) | FR-DET-06 |
 | `GET /public/geo/search?q=` | Place search (backend-proxied geocoding) | FR-SRCH-01 |
 | `POST /bookings/quote`, `POST /bookings`, `GET /bookings`, `GET /bookings/{ref}` | Booking | FR-BOOK |
